@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PBXPROJ="$ROOT_DIR/src/Bluesnooze.xcodeproj/project.pbxproj"
 TAP_DIR_DEFAULT="/opt/homebrew/Library/Taps/jorchford/homebrew-bluenap"
+REDSITE_DIR_DEFAULT="/Volumes/data/opencode/redsite"
+REDSITE_HOST_DEFAULT="redvps"
+REDSITE_REMOTE_PATH_DEFAULT="/var/www/redsite/public/downloads/BlueNap.app.zip"
 
 VERSION=""
 BUILD_NUMBER=""
@@ -11,8 +14,13 @@ RELEASE_TITLE=""
 NOTES_FILE=""
 COMMIT_MESSAGE=""
 TAP_DIR="$TAP_DIR_DEFAULT"
+REDSITE_DIR="$REDSITE_DIR_DEFAULT"
+REDSITE_HOST="$REDSITE_HOST_DEFAULT"
+REDSITE_REMOTE_PATH="$REDSITE_REMOTE_PATH_DEFAULT"
 SKIP_LINT=false
 SKIP_COMMIT=false
+SKIP_REDSITE=false
+ONLY_REDSITE=false
 DRY_RUN=false
 INSTALL_APP=false
 
@@ -20,25 +28,31 @@ usage() {
   cat <<'EOF'
 Usage: ./release.sh [VERSION] [OPTIONS]
 
-Build, package, verify, and publish BlueNap across all three platforms:
+Build, package, verify, and publish BlueNap across all targets:
   1. GitHub   (origin branch + tag + GitHub Release with BlueNap.dmg & BlueNap.app.zip)
   2. Gitee    (gitee branch + tag + downloads/BlueNap.app.zip fast mirror; optional Gitee Release if GITEE_TOKEN is set)
   3. Homebrew (jorchford/homebrew-bluenap Casks/bluenap.rb update & push)
+  4. RedSite  (commit/push public/downloads/BlueNap.app.zip to redsite repo + upload zip to redvps)
 
 Arguments:
-  VERSION                 Release version (e.g. 2.5 or v2.5). Defaults to MARKETING_VERSION in project.pbxproj.
+  VERSION                      Release version (e.g. 2.5 or v2.5). Defaults to MARKETING_VERSION in project.pbxproj.
 
 Options:
-  --build-number N        Override CURRENT_PROJECT_VERSION in project.pbxproj
-  --title TITLE           GitHub Release title (default: "BlueNap <VERSION> (蓝憩)")
-  --notes-file PATH       Custom release notes Markdown file (default: extracted from CHANGELOG.md)
-  --commit-message MSG    Git commit message (default: "chore: release v<VERSION>")
-  --tap-dir PATH          Local Homebrew tap path (default: /opt/homebrew/Library/Taps/jorchford/homebrew-bluenap)
-  --install               Install built BlueNap.app to /Applications/BlueNap.app
-  --skip-lint             Skip swiftlint --strict check
-  --skip-commit           Skip git commit and tag creation
-  --dry-run, --skip-push  Build, package, and update local cask files without pushing or publishing
-  -h, --help              Show this help message
+  --build-number N             Override CURRENT_PROJECT_VERSION in project.pbxproj
+  --title TITLE                GitHub Release title (default: "BlueNap <VERSION> (蓝憩)")
+  --notes-file PATH            Custom release notes Markdown file (default: extracted from CHANGELOG.md)
+  --commit-message MSG         Git commit message (default: "chore: release v<VERSION>")
+  --tap-dir PATH               Local Homebrew tap path (default: /opt/homebrew/Library/Taps/jorchford/homebrew-bluenap)
+  --redsite-dir PATH           Local redsite git repo path (default: /Volumes/data/opencode/redsite)
+  --redsite-host HOST          SSH host for redsite server (default: redvps)
+  --redsite-remote-path PATH   Remote zip path on server (default: /var/www/redsite/public/downloads/BlueNap.app.zip)
+  --skip-redsite               Skip committing/uploading to redsite
+  --only-redsite               Only commit/push existing BlueNap.app.zip to redsite & upload to redvps
+  --install                    Install built BlueNap.app to /Applications/BlueNap.app
+  --skip-lint                  Skip swiftlint --strict check
+  --skip-commit                Skip git commit and tag creation
+  --dry-run, --skip-push       Build, package, and update local cask files without pushing or publishing
+  -h, --help                   Show this help message
 EOF
 }
 
@@ -86,6 +100,29 @@ while [[ $# -gt 0 ]]; do
       TAP_DIR="$2"
       shift 2
       ;;
+    --redsite-dir)
+      [[ $# -ge 2 ]] || die "--redsite-dir requires a value"
+      REDSITE_DIR="$2"
+      shift 2
+      ;;
+    --redsite-host)
+      [[ $# -ge 2 ]] || die "--redsite-host requires a value"
+      REDSITE_HOST="$2"
+      shift 2
+      ;;
+    --redsite-remote-path)
+      [[ $# -ge 2 ]] || die "--redsite-remote-path requires a value"
+      REDSITE_REMOTE_PATH="$2"
+      shift 2
+      ;;
+    --skip-redsite)
+      SKIP_REDSITE=true
+      shift
+      ;;
+    --only-redsite)
+      ONLY_REDSITE=true
+      shift
+      ;;
     --install)
       INSTALL_APP=true
       shift
@@ -116,7 +153,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for cmd in xcodebuild swiftc lipo hdiutil ditto shasum codesign git gh plutil python3; do
+for cmd in xcodebuild swiftc lipo hdiutil ditto shasum codesign git gh plutil python3 ssh scp; do
   require_cmd "$cmd"
 done
 
@@ -130,6 +167,48 @@ RELEASE_TITLE="${RELEASE_TITLE:-BlueNap ${VERSION} (蓝憩)}"
 COMMIT_MESSAGE="${COMMIT_MESSAGE:-chore: release ${TAG}}"
 CURRENT_BRANCH="$(git -C "$ROOT_DIR" rev-parse --abbrev-ref HEAD)"
 
+publish_redsite() {
+  local zip_src="$ROOT_DIR/BlueNap.app.zip"
+  [[ -f "$zip_src" ]] || zip_src="$ROOT_DIR/downloads/BlueNap.app.zip"
+  [[ -f "$zip_src" ]] || die "BlueNap.app.zip not found for RedSite publish"
+
+  local local_zip_sha
+  local_zip_sha="$(shasum -a 256 "$zip_src" | awk '{print $1}')"
+
+  log "[4/4] Publishing to RedSite ($REDSITE_DIR + $REDSITE_HOST:$REDSITE_REMOTE_PATH)"
+  mkdir -p "$REDSITE_DIR/public/downloads"
+  cp -f "$zip_src" "$REDSITE_DIR/public/downloads/BlueNap.app.zip"
+
+  local redsite_branch
+  redsite_branch="$(git -C "$REDSITE_DIR" rev-parse --abbrev-ref HEAD)"
+  git -C "$REDSITE_DIR" add -- public/downloads/BlueNap.app.zip
+  if ! git -C "$REDSITE_DIR" diff --cached --quiet -- public/downloads/BlueNap.app.zip; then
+    git -C "$REDSITE_DIR" commit -m "release(bluenap): update BlueNap.app.zip to ${TAG}" -- public/downloads/BlueNap.app.zip
+  else
+    echo "RedSite public/downloads/BlueNap.app.zip unchanged; skipping commit."
+  fi
+  git -C "$REDSITE_DIR" push origin "$redsite_branch"
+
+  local remote_dir remote_tmp remote_sha
+  remote_dir="$(dirname "$REDSITE_REMOTE_PATH")"
+  remote_tmp="${REDSITE_REMOTE_PATH}.tmp.$$"
+  ssh "$REDSITE_HOST" "mkdir -p '$remote_dir'"
+  scp -q "$zip_src" "${REDSITE_HOST}:${remote_tmp}"
+  ssh "$REDSITE_HOST" "chmod 644 '$remote_tmp' && mv -f '$remote_tmp' '$REDSITE_REMOTE_PATH'"
+
+  remote_sha="$(ssh "$REDSITE_HOST" "sha256sum '$REDSITE_REMOTE_PATH' | awk '{print \$1}'")"
+  if [[ "$remote_sha" != "$local_zip_sha" ]]; then
+    die "Remote RedSite SHA256 mismatch: $remote_sha != $local_zip_sha"
+  fi
+  echo "RedSite zip uploaded and verified (SHA256: $remote_sha)"
+}
+
+if [[ "$ONLY_REDSITE" == "true" ]]; then
+  [[ -d "$REDSITE_DIR/.git" ]] || die "RedSite git repo not found at $REDSITE_DIR"
+  publish_redsite
+  exit 0
+fi
+
 log "Preparing release $TAG (branch: $CURRENT_BRANCH, dry-run: $DRY_RUN)"
 
 if [[ "$DRY_RUN" == "false" ]]; then
@@ -137,6 +216,9 @@ if [[ "$DRY_RUN" == "false" ]]; then
   git -C "$ROOT_DIR" remote get-url origin >/dev/null 2>&1 || die "Git remote 'origin' not configured"
   git -C "$ROOT_DIR" remote get-url gitee >/dev/null 2>&1 || die "Git remote 'gitee' not configured"
   [[ -d "$TAP_DIR/.git" ]] || die "Homebrew tap git repo not found at $TAP_DIR"
+  if [[ "$SKIP_REDSITE" == "false" ]]; then
+    [[ -d "$REDSITE_DIR/.git" ]] || die "RedSite git repo not found at $REDSITE_DIR"
+  fi
 fi
 
 # 1. Sync version numbers in project & Swift fallback strings if needed
@@ -365,7 +447,7 @@ if [[ "$SKIP_COMMIT" == "false" ]]; then
 fi
 
 # 8. Platform 1: GitHub (origin + Release)
-log "[1/3] Publishing to GitHub (origin + GitHub Release)"
+log "[1/4] Publishing to GitHub (origin + GitHub Release)"
 git -C "$ROOT_DIR" push origin "$CURRENT_BRANCH" --tags
 
 if gh release view "$TAG" >/dev/null 2>&1; then
@@ -378,7 +460,7 @@ else
 fi
 
 # 9. Platform 2: Gitee (gitee mirror + downloads/BlueNap.app.zip)
-log "[2/3] Publishing to Gitee (gitee mirror)"
+log "[2/4] Publishing to Gitee (gitee mirror)"
 git -C "$ROOT_DIR" push gitee "$CURRENT_BRANCH" --tags
 
 if [[ -n "${GITEE_TOKEN:-}" ]]; then
@@ -411,7 +493,7 @@ PY
 fi
 
 # 10. Platform 3: Homebrew Tap (jorchford/homebrew-bluenap)
-log "[3/3] Publishing to Homebrew Tap ($TAP_DIR)"
+log "[3/4] Publishing to Homebrew Tap ($TAP_DIR)"
 TAP_BRANCH="$(git -C "$TAP_DIR" rev-parse --abbrev-ref HEAD)"
 git -C "$TAP_DIR" add Casks/bluenap.rb
 if ! git -C "$TAP_DIR" diff --cached --quiet; then
@@ -419,8 +501,16 @@ if ! git -C "$TAP_DIR" diff --cached --quiet; then
 fi
 git -C "$TAP_DIR" push origin "$TAP_BRANCH"
 
-log "Three-platform release $TAG completed!"
+# 11. Platform 4: RedSite (git commit/push + upload zip to redvps)
+if [[ "$SKIP_REDSITE" == "false" ]]; then
+  publish_redsite
+fi
+
+log "Multi-platform release $TAG completed!"
 echo "GitHub Release : https://github.com/jorchford/BlueNap/releases/tag/$TAG"
 echo "Gitee Mirror   : https://gitee.com/jorchford/BlueNap/releases/tag/$TAG"
 echo "Gitee Zip URL  : https://gitee.com/jorchford/BlueNap/raw/$CURRENT_BRANCH/downloads/BlueNap.app.zip"
 echo "Homebrew Cask  : brew upgrade --cask bluenap"
+if [[ "$SKIP_REDSITE" == "false" ]]; then
+  echo "RedSite Mirror : https://www.needai.top/downloads/BlueNap.app.zip"
+fi
