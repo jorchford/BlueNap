@@ -38,8 +38,12 @@
 "Disconnect selected accessories only" = "選択したアクセサリのみ切断する";
 "When Mac Wakes Up" = "Mac が復帰するとき";
 "Action on unlock:" = "ロック解除時の動作:";
-"Select audio accessories to disconnect on sleep:" = "スリープ時に切断するオーディオアクセサリを選択:";
-"No paired Bluetooth audio accessories detected." = "ペアリングされたオーディオアクセサリは見つかりませんでした。";
+"Select Bluetooth devices to disconnect on sleep:" = "スリープ時に切断する Bluetooth デバイスを選択:";
+"No paired Bluetooth accessories detected." = "ペアリングされた Bluetooth アクセサリは見つかりませんでした。";
+"Allow disconnecting HID / input devices" = "HID / 入力デバイスの切断を許可 (リモコン・キーボード・マウス)";
+"Show protected HID peripherals (remotes, keyboards, mice) so you can force-disconnect them on sleep." = "保護された HID 機器 (リモコン、キーボード、マウス等) を一覧に表示し、スリープ時に強制切断できるようにします。";
+"HID override enabled: only explicitly selected input devices will disconnect on sleep." = "HID 例外が有効です。明示的に選択した入力デバイスのみスリープ時に切断されます。";
+"HID" = "HID";
 "Mice, keyboards, and trackpads are automatically protected and will never be disconnected." = "マウス、キーボード、トラックパッドなどの入力デバイスは自動的に保護され、切断されません。";
 "Connected" = "接続済み";
 " (Connected)" = " (接続済み)";
@@ -74,10 +78,11 @@
 "Show icon" = "アイコンを表示";
 "Hide from Menu Bar?" = "メニューバーから非表示にしますか？";
 "Hide Icon" = "アイコンを隠す";
-"No audio devices" = "オーディオ機器なし";
+"No paired devices" = "ペアリング済みデバイスなし";
 
 /* Device Categories */
 "Audio / Headset" = "オーディオ / ヘッドセット";
+"Remote Control" = "リモコン";
 "Input Device" = "入力デバイス";
 "Phone / Tablet" = "スマートフォン / タブレット";
 "Computer" = "コンピュータ";

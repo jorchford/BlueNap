@@ -103,12 +103,12 @@ struct BluetoothPreferencesTab: View {
 
     private var pairedDevicesListView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Select audio accessories to disconnect on sleep:")
+            Text("Select Bluetooth devices to disconnect on sleep:")
                 .font(.subheadline.bold())
                 .foregroundStyle(.secondary)
 
             if appState.pairedDevices.isEmpty {
-                Text("No paired Bluetooth audio accessories detected.")
+                Text("No paired Bluetooth accessories detected.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
@@ -120,15 +120,38 @@ struct BluetoothPreferencesTab: View {
                 }
             }
 
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.shield")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-                Text("Mice, keyboards, and trackpads are automatically protected and will never be disconnected.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+            Toggle(isOn: Binding(
+                get: { preferences.allowDisconnectingInputDevices },
+                set: { enabled in
+                    preferences.allowDisconnectingInputDevices = enabled
+                    appState.refreshHardwareStates()
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Allow disconnecting HID / input devices")
+                        .font(.caption.weight(.medium))
+                    Text("Show protected HID peripherals (remotes, keyboards, mice) so you can force-disconnect them on sleep.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .toggleStyle(.switch)
+            .controlSize(.small)
             .padding(.top, 4)
+
+            HStack(spacing: 6) {
+                Image(systemName: preferences.allowDisconnectingInputDevices ? "exclamationmark.shield" : "checkmark.shield")
+                    .font(.caption)
+                    .foregroundStyle(preferences.allowDisconnectingInputDevices ? .orange : .blue)
+                Text(
+                    preferences.allowDisconnectingInputDevices
+                        ? "HID override enabled: only explicitly selected input devices will disconnect on sleep."
+                        : "Mice, keyboards, and trackpads are automatically protected and will never be disconnected."
+                )
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.top, 2)
         }
         .padding(.top, 4)
     }
@@ -178,6 +201,14 @@ struct BluetoothPreferencesTab: View {
                             .padding(.vertical, 2)
                             .background(Color.green.opacity(0.18), in: Capsule())
                             .foregroundStyle(Color.green)
+                    }
+                    if device.isInputDevice {
+                        Text("HID")
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.18), in: Capsule())
+                            .foregroundStyle(Color.orange)
                     }
                 }
 

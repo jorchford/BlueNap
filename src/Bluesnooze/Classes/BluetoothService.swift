@@ -13,6 +13,9 @@ import os
 final class BluetoothService {
     static let shared = BluetoothService()
 
+    private var sleepConnectNotification: IOBluetoothUserNotification?
+    private var sleepGuardHandler: ((String) -> Void)?
+
     private init() {}
 
     /// Query current Bluetooth controller power state via IOBluetoothPreference
@@ -26,50 +29,68 @@ final class BluetoothService {
         IOBluetoothPreferenceSetControllerPowerState(on ? 1 : 0)
     }
 
-    /// Retrieve list of paired audio & peripheral devices, STRICTLY excluding input devices (mice, keyboards)
-    func getPairedDevices() -> [BluetoothDeviceInfo] {
+    /// Retrieve paired Bluetooth devices, optionally including protected HID/input devices
+    func getPairedDevices(includeInputDevices: Bool = false) -> [BluetoothDeviceInfo] {
         guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else {
             return []
         }
 
-        return paired.compactMap { device -> BluetoothDeviceInfo? in
+        let devices = paired.compactMap { device -> BluetoothDeviceInfo? in
             guard let address = device.addressString, !address.isEmpty else { return nil }
             let name = device.nameOrAddress ?? "Unknown Device"
             let lowerName = name.lowercased()
             let major = Int(device.deviceClassMajor)
+            let minor = Int(device.deviceClassMinor)
+            let category = determineCategory(major: major, minor: minor, lowerName: lowerName)
+            let isInput = (category == .input)
 
             // CRITICAL SAFETY RULE:
-            // Input devices (mice, trackpads, keyboards) must NEVER be managed or disconnected by Bluesnooze!
-            if isInputDevice(major: major, lowerName: lowerName) {
+            // Core input devices (mice, trackpads, keyboards) are hidden unless explicitly opted in.
+            if isInput, !includeInputDevices {
                 return nil
             }
-
-            let isConnected = device.isConnected()
-            let isPaired = device.isPaired()
-            let category = self.determineCategory(device: device, lowerName: lowerName)
 
             return BluetoothDeviceInfo(
                 id: address,
                 name: name,
                 address: address,
-                isConnected: isConnected,
-                isPaired: isPaired,
+                isConnected: device.isConnected(),
+                isPaired: device.isPaired(),
                 category: category,
-                isInputDevice: false
+                isInputDevice: isInput
             )
+        }
+
+        return devices.sorted { lhs, rhs in
+            if lhs.isInputDevice != rhs.isInputDevice {
+                return !lhs.isInputDevice
+            }
+            if lhs.isConnected != rhs.isConnected {
+                return lhs.isConnected
+            }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
 
     /// Check connection status for a specific device address
     func isDeviceConnected(address: String) -> Bool {
-        guard let device = IOBluetoothDevice(addressString: address) else { return false }
-        return device.isConnected()
+        findDevice(address: address)?.isConnected() ?? false
     }
 
-    /// Disconnect a paired Bluetooth device safely with input device protection
+    /// Determine whether a device should be proactively paged on wake
+    func shouldAutoReconnectOnWake(address: String) -> Bool {
+        guard let device = findDevice(address: address) else { return true }
+        let lowerName = (device.nameOrAddress ?? "").lowercased()
+        let major = Int(device.deviceClassMajor)
+        let minor = Int(device.deviceClassMinor)
+        let category = determineCategory(major: major, minor: minor, lowerName: lowerName)
+        return category != .remote && category != .input
+    }
+
+    /// Disconnect a paired Bluetooth device safely with optional user-authorized HID/input override
     @discardableResult
-    func disconnectDevice(address: String) -> Bool {
-        guard let device = IOBluetoothDevice(addressString: address) else {
+    func disconnectDevice(address: String, forceInputDevice: Bool = false) -> Bool {
+        guard let device = findDevice(address: address) else {
             Log.bluetooth.error("Invalid Bluetooth address for disconnect: \(address, privacy: .public)")
             return false
         }
@@ -77,20 +98,55 @@ final class BluetoothService {
         let name = device.nameOrAddress ?? "Unknown"
         let lowerName = name.lowercased()
         let major = Int(device.deviceClassMajor)
+        let minor = Int(device.deviceClassMinor)
+        let category = determineCategory(major: major, minor: minor, lowerName: lowerName)
 
-        // NEVER disconnect input devices (mice, keyboards, trackpads)
-        if isInputDevice(major: major, lowerName: lowerName) {
-            Log.bluetooth.warning("Safety guard: Refusing to disconnect input device: \(name) (\(address))")
+        // Protect input devices unless user explicitly enabled disconnecting HID/input devices
+        if category == .input, !forceInputDevice {
+            Log.bluetooth.warning(
+                "Safety guard: Refusing to disconnect input device: \(name, privacy: .public) (\(address, privacy: .public))"
+            )
             return false
         }
 
-        Log.bluetooth.info("Disconnecting \(address, privacy: .public) (\(name, privacy: .public))")
+        Log.bluetooth.info(
+            "Disconnecting \(address, privacy: .public) [\(name, privacy: .public)] m:\(major)/\(minor) force:\(forceInputDevice)"
+        )
         if device.isConnected() {
-            let status = device.closeConnection()
+            var status = device.closeConnection()
             Log.bluetooth.info("closeConnection for \(address, privacy: .public) returned: \(status)")
-            return status == kIOReturnSuccess
+            if status != kIOReturnSuccess, device.isConnected() {
+                status = device.closeConnection()
+                Log.bluetooth.info("closeConnection retry for \(address, privacy: .public) returned: \(status)")
+            }
+            return status == kIOReturnSuccess || !device.isConnected()
         }
         return true
+    }
+
+    /// Register an event-driven Bluetooth connect observer during system sleep to block immediate auto-reconnects
+    func startSleepReconnectGuard(onDeviceConnected: @escaping (String) -> Void) {
+        stopSleepReconnectGuard()
+        sleepGuardHandler = onDeviceConnected
+        sleepConnectNotification = IOBluetoothDevice.register(
+            forConnectNotifications: self,
+            selector: #selector(handleBluetoothDeviceConnected(_:device:))
+        )
+    }
+
+    /// Unregister the sleep-time Bluetooth connect observer
+    func stopSleepReconnectGuard() {
+        sleepConnectNotification?.unregister()
+        sleepConnectNotification = nil
+        sleepGuardHandler = nil
+    }
+
+    @objc @MainActor private func handleBluetoothDeviceConnected(
+        _: IOBluetoothUserNotification?,
+        device: IOBluetoothDevice?
+    ) {
+        guard let address = device?.addressString, !address.isEmpty else { return }
+        sleepGuardHandler?(address)
     }
 
     /// Connect a paired Bluetooth device with optional retry logic
@@ -133,7 +189,10 @@ final class BluetoothService {
         for device in paired {
             let name = (device.nameOrAddress ?? "").lowercased()
             let major = Int(device.deviceClassMajor)
-            if isInputDevice(major: major, lowerName: name), device.isConnected() {
+            let minor = Int(device.deviceClassMinor)
+            if !isRemoteDevice(major: major, minor: minor, lowerName: name),
+               isInputDevice(major: major, minor: minor, lowerName: name),
+               device.isConnected() {
                 return true
             }
         }
@@ -142,13 +201,26 @@ final class BluetoothService {
 
     // MARK: - Classification Helpers
 
-    private func determineCategory(device: IOBluetoothDevice, lowerName: String) -> BluetoothDeviceCategory {
-        let major = Int(device.deviceClassMajor)
+    private func findDevice(address: String) -> IOBluetoothDevice? {
+        if let direct = IOBluetoothDevice(addressString: address) {
+            return direct
+        }
+        let target = Preferences.normalizedBluetoothAddress(address)
+        guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else { return nil }
+        return paired.first { device in
+            guard let addr = device.addressString else { return false }
+            return Preferences.normalizedBluetoothAddress(addr) == target
+        }
+    }
 
+    private func determineCategory(major: Int, minor: Int, lowerName: String) -> BluetoothDeviceCategory {
         if isAudioDevice(major: major, lowerName: lowerName) {
             return .audio
         }
-        if isInputDevice(major: major, lowerName: lowerName) {
+        if isRemoteDevice(major: major, minor: minor, lowerName: lowerName) {
+            return .remote
+        }
+        if isInputDevice(major: major, minor: minor, lowerName: lowerName) {
             return .input
         }
         if isPhoneDevice(major: major, lowerName: lowerName) {
@@ -174,9 +246,22 @@ final class BluetoothService {
             lowerName.contains("wf-")
     }
 
-    private func isInputDevice(major: Int, lowerName: String) -> Bool {
-        major == kBluetoothDeviceClassMajorPeripheral ||
-            lowerName.contains("mouse") ||
+    private func isRemoteDevice(major: Int, minor: Int, lowerName: String) -> Bool {
+        if isExplicitCoreInputName(lowerName) {
+            return false
+        }
+        if lowerName.contains("rc001") || lowerName.contains("remote") || lowerName.contains("遥控") {
+            return true
+        }
+        let minor1 = minor & 0x30
+        let minor2 = minor & 0x0F
+        return major == kBluetoothDeviceClassMajorPeripheral &&
+            minor1 == 0 &&
+            minor2 == kBluetoothDeviceClassMinorPeripheral2RemoteControl
+    }
+
+    private func isExplicitCoreInputName(_ lowerName: String) -> Bool {
+        lowerName.contains("mouse") ||
             lowerName.contains("trackball") ||
             lowerName.contains("trackpad") ||
             lowerName.contains("keyboard") ||
@@ -185,7 +270,14 @@ final class BluetoothService {
             lowerName.contains("magic keyboard") ||
             lowerName.contains("ergo") ||
             lowerName.contains("mx master") ||
-            lowerName.contains("logitech mx")
+            lowerName.contains("logitech mx") ||
+            lowerName.contains("鼠标") ||
+            lowerName.contains("键盘") ||
+            lowerName.contains("触控板")
+    }
+
+    private func isInputDevice(major: Int, minor _: Int, lowerName: String) -> Bool {
+        major == kBluetoothDeviceClassMajorPeripheral || isExplicitCoreInputName(lowerName)
     }
 
     private func isPhoneDevice(major: Int, lowerName: String) -> Bool {

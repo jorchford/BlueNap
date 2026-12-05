@@ -39,6 +39,8 @@ final class PowerStateManager {
 
     private var lastWakeTimestamp: Date = .distantPast
     private let wakeDebounceInterval: TimeInterval = 1.0
+    private var sleepReconnectAttempts: [String: Int] = [:]
+    private let maxSleepReconnectDisconnects = 6
 
     private let preferences: Preferences
     private let bluetoothService: BluetoothService
@@ -103,14 +105,17 @@ final class PowerStateManager {
             appState.status = .snoozing(devicesCount: 0)
         } else if preferences.disconnectDevicesOnSleep {
             let targets = preferences.bluetoothDevicesToDisconnect
+            let forceInput = preferences.allowDisconnectingInputDevices
             appState.status = .transitioning(message: "Disconnecting accessories...")
             for addr in targets {
                 let wasConnected = connectedStates[addr] ?? false
                 if wasConnected {
-                    bluetoothService.disconnectDevice(address: addr)
+                    bluetoothService.disconnectDevice(address: addr, forceInputDevice: forceInput)
                     disconnectedCount += 1
                 }
             }
+            sleepReconnectAttempts.removeAll()
+            startSleepReconnectGuardIfNeeded()
             appState.status = .snoozing(devicesCount: disconnectedCount)
         }
 
@@ -142,6 +147,8 @@ final class PowerStateManager {
         Log.power.notice("User wake validated via \(source, privacy: .public). Restoring network states.")
         lastWakeTimestamp = now
         isSystemSleeping = false
+        bluetoothService.stopSleepReconnectGuard()
+        sleepReconnectAttempts.removeAll()
 
         appState.status = .transitioning(message: "Restoring connections...")
 
@@ -185,6 +192,49 @@ final class PowerStateManager {
         }
     }
 
+    private func startSleepReconnectGuardIfNeeded() {
+        guard preferences.disconnectDevicesOnSleep, !preferences.bluetoothDevicesToDisconnect.isEmpty else {
+            bluetoothService.stopSleepReconnectGuard()
+            return
+        }
+
+        bluetoothService.startSleepReconnectGuard { [weak self] address in
+            guard let self else { return }
+            handleDeviceConnectedDuringSleep(address: address)
+        }
+
+        // Verify shortly after sleep initiation in case a BLE/HID device rebounds during transition
+        let targets = preferences.bluetoothDevicesToDisconnect
+        let forceInput = preferences.allowDisconnectingInputDevices
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, isSystemSleeping, preferences.disconnectDevicesOnSleep else { return }
+            for addr in targets where bluetoothService.isDeviceConnected(address: addr) {
+                Log.power.info("Post-sleep check: \(addr, privacy: .public) still connected; disconnecting again")
+                bluetoothService.disconnectDevice(address: addr, forceInputDevice: forceInput)
+            }
+        }
+    }
+
+    private func handleDeviceConnectedDuringSleep(address: String) {
+        guard isSystemSleeping,
+              preferences.disconnectDevicesOnSleep,
+              preferences.isDeviceMarkedForDisconnect(address: address) else {
+            return
+        }
+
+        let key = Preferences.normalizedBluetoothAddress(address)
+        let attempts = sleepReconnectAttempts[key, default: 0]
+        guard attempts < maxSleepReconnectDisconnects else {
+            Log.power.warning("Reached max sleep anti-reconnect attempts for \(address, privacy: .public)")
+            return
+        }
+        sleepReconnectAttempts[key] = attempts + 1
+
+        let forceInput = preferences.allowDisconnectingInputDevices
+        Log.power.notice("Device \(address, privacy: .public) reconnected during sleep; disconnecting to prevent wake")
+        bluetoothService.disconnectDevice(address: address, forceInputDevice: forceInput)
+    }
+
     private func reconnectAccessoriesIfNeeded() async {
         guard preferences.disconnectDevicesOnSleep else { return }
 
@@ -192,6 +242,7 @@ final class PowerStateManager {
         try? await Task.sleep(nanoseconds: 400_000_000)
 
         for address in preferences.bluetoothDevicesToDisconnect {
+            guard bluetoothService.shouldAutoReconnectOnWake(address: address) else { continue }
             let wasConnected = prevConnectedDevices[address] ?? false
             if preferences.bluetoothWakeAction == .enable || wasConnected {
                 await bluetoothService.connectDevice(address: address, maxRetries: 2)

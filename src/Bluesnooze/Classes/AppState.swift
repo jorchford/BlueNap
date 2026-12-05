@@ -95,6 +95,8 @@ final class AppState {
 
         isBluetoothHardwareOn = BluetoothService.shared.isPowerOn()
         isWifiHardwareOn = WiFiService.shared.isPowerOn() ?? false
-        pairedDevices = BluetoothService.shared.getPairedDevices()
+        pairedDevices = BluetoothService.shared.getPairedDevices(
+            includeInputDevices: Preferences.shared.allowDisconnectingInputDevices
+        )
     }
 }

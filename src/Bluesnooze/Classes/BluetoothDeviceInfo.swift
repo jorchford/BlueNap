@@ -9,6 +9,7 @@ import Foundation
 
 enum BluetoothDeviceCategory: String, Sendable, CaseIterable {
     case audio
+    case remote
     case input
     case phone
     case computer
@@ -18,6 +19,8 @@ enum BluetoothDeviceCategory: String, Sendable, CaseIterable {
         switch self {
         case .audio:
             "headphones"
+        case .remote:
+            "av.remote"
         case .input:
             "computermouse"
         case .phone:
@@ -33,6 +36,8 @@ enum BluetoothDeviceCategory: String, Sendable, CaseIterable {
         switch self {
         case .audio:
             NSLocalizedString("Audio / Headset", comment: "")
+        case .remote:
+            NSLocalizedString("Remote Control", comment: "")
         case .input:
             NSLocalizedString("Input Device", comment: "")
         case .phone:
@@ -79,6 +84,10 @@ struct BluetoothDeviceInfo: Identifiable, Sendable, Hashable, Equatable {
             sfSymbolName = "keyboard"
         } else if lowerName.contains("trackpad") {
             sfSymbolName = "trackpad"
+        } else if lowerName.contains("rc001") || lowerName.contains("remote") || lowerName.contains("遥控") {
+            sfSymbolName = "av.remote"
+        } else if lowerName.contains("gamepad") || lowerName.contains("controller") {
+            sfSymbolName = "gamecontroller"
         } else if lowerName.contains("airpod") || lowerName.contains("earbud") || lowerName.contains("buds") {
             sfSymbolName = "airpodspro"
         } else if lowerName.contains("speaker") || lowerName.contains("sound") {

@@ -70,7 +70,7 @@ extension AppDelegate {
         let pairedDevices = appState.pairedDevices
         if pairedDevices.isEmpty {
             let noDevicesItem = NSMenuItem(
-                title: NSLocalizedString("No audio devices", comment: ""),
+                title: NSLocalizedString("No paired devices", comment: ""),
                 action: nil,
                 keyEquivalent: ""
             )

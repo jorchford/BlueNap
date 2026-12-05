@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.5.0] - 2026-12-06
+
+### Added & Fixed
+- **Bluetooth Remote Control & Selective HID Disconnect Support (Fixes #1)**:
+  - Added dedicated `.remote` device classification (recognizing remotes such as Xiaomi Bluetooth Voice Remote RC001 and `kBluetoothDeviceClassMinorPeripheral2RemoteControl`) so remote controls appear in the selective disconnect list without disabling Bluetooth globally.
+  - Added an explicit **"Allow disconnecting HID / input devices"** toggle in Bluetooth Preferences (`allowDisconnectingInputDevices`) with a clear `HID` badge and wake-safety warning, enabling users to force-disconnect specific HID peripherals on sleep while keeping mice, keyboards, and trackpads protected by default.
+  - Added an event-driven sleep-time Bluetooth reconnection guard (`IOBluetoothDevice.register(forConnectNotifications:)`) that immediately disconnects targeted devices if they attempt to auto-reconnect during system sleep or maintenance wakes, preventing unintended Mac wakeups at 0.0% idle CPU.
+  - Prevented synchronous `openConnection()` wake stalls for `.remote` and `.input` devices since HID peripherals reconnect naturally on user input.
+  - Normalized Bluetooth MAC address matching across `-` and `:` formats.
+- **Automated Three-Platform Release Script (`release.sh`)**:
+  - Added `./release.sh` to automate `swiftlint --strict`, Universal `bluenap-wifid` + Release `.app` builds, `BlueNap.dmg` & `BlueNap.app.zip` packaging, `bluenap.rb` SHA256 sync, and publishing across GitHub (Repo + Release), Gitee (Mirror + `downloads/BlueNap.app.zip`), and Homebrew Tap (`jorchford/homebrew-bluenap`).
+
 ## [2.4.0] - 2026-11-13
 
 ### Fixed & Optimized

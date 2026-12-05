@@ -38,8 +38,12 @@
 "Disconnect selected accessories only" = "僅斷開已選中的音頻外設";
 "When Mac Wakes Up" = "當 Mac 屏幕喚醒時";
 "Action on unlock:" = "屏幕解鎖後動作：";
-"Select audio accessories to disconnect on sleep:" = "選擇休眠時自動斷開的音頻外設：";
-"No paired Bluetooth audio accessories detected." = "未檢測到已配對的藍牙音頻外設。";
+"Select Bluetooth devices to disconnect on sleep:" = "選擇休眠時自動斷開的藍牙設備：";
+"No paired Bluetooth accessories detected." = "未檢測到已配對的藍牙外設。";
+"Allow disconnecting HID / input devices" = "允許斷開 HID / 輸入設備（遙控器、鍵鼠）";
+"Show protected HID peripherals (remotes, keyboards, mice) so you can force-disconnect them on sleep." = "顯示受保護的 HID 外設（如遙控器、鍵盤、鼠標），以便在休眠時強制斷開指定設備。";
+"HID override enabled: only explicitly selected input devices will disconnect on sleep." = "已開啟 HID 設備管理：僅在休眠時斷開您明確勾選的輸入設備。";
+"HID" = "HID";
 "Mice, keyboards, and trackpads are automatically protected and will never be disconnected." = "鼠標、鍵盤與觸控板等輸入外設已納入安全保護，永不斷開。";
 "Connected" = "已連接";
 " (Connected)" = " (已連接)";
@@ -74,10 +78,11 @@
 "Show icon" = "顯示圖標";
 "Hide from Menu Bar?" = "從菜單欄隱藏圖標？";
 "Hide Icon" = "隱藏圖標";
-"No audio devices" = "無音頻設備";
+"No paired devices" = "無已配對設備";
 
 /* 設備分類名稱 */
 "Audio / Headset" = "音頻外設 / 耳機";
+"Remote Control" = "遙控器";
 "Input Device" = "輸入設備 (鼠標/鍵盤)";
 "Phone / Tablet" = "手機 / 平板電腦";
 "Computer" = "電腦主機";

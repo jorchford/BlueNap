@@ -38,8 +38,12 @@
 "Disconnect selected accessories only" = "Disconnect selected accessories only";
 "When Mac Wakes Up" = "When Mac Wakes Up";
 "Action on unlock:" = "Action on unlock:";
-"Select audio accessories to disconnect on sleep:" = "Select audio accessories to disconnect on sleep:";
-"No paired Bluetooth audio accessories detected." = "No paired Bluetooth audio accessories detected.";
+"Select Bluetooth devices to disconnect on sleep:" = "Select Bluetooth devices to disconnect on sleep:";
+"No paired Bluetooth accessories detected." = "No paired Bluetooth accessories detected.";
+"Allow disconnecting HID / input devices" = "Allow disconnecting HID / input devices";
+"Show protected HID peripherals (remotes, keyboards, mice) so you can force-disconnect them on sleep." = "Show protected HID peripherals (remotes, keyboards, mice) so you can force-disconnect them on sleep.";
+"HID override enabled: only explicitly selected input devices will disconnect on sleep." = "HID override enabled: only explicitly selected input devices will disconnect on sleep.";
+"HID" = "HID";
 "Mice, keyboards, and trackpads are automatically protected and will never be disconnected." = "Mice, keyboards, and trackpads are automatically protected and will never be disconnected.";
 "Connected" = "Connected";
 " (Connected)" = " (Connected)";
@@ -74,10 +78,11 @@
 "Show icon" = "Show icon";
 "Hide from Menu Bar?" = "Hide from Menu Bar?";
 "Hide Icon" = "Hide Icon";
-"No audio devices" = "No audio devices";
+"No paired devices" = "No paired devices";
 
 /* Device Categories */
 "Audio / Headset" = "Audio / Headset";
+"Remote Control" = "Remote Control";
 "Input Device" = "Input Device";
 "Phone / Tablet" = "Phone / Tablet";
 "Computer" = "Computer";

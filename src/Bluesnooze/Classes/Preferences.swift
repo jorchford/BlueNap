@@ -67,6 +67,7 @@ final class Preferences {
         static let disableBluetoothOnPowerDown = "disableBluetoothOnPowerDown"
         static let disconnectBluetoothDevicesOnPowerDown = "disconnectBluetoothDevicesOnPowerDown"
         static let bluetoothDevicesToDisconnectOnPowerDown = "bluetoothDevicesToDisconnectOnPowerDown"
+        static let allowDisconnectingInputDevices = "allowDisconnectingInputDevices"
         static let bluetoothActionOnScreenUnlock = "bluetoothActionOnScreenUnlock"
         static let disableWifiOnPowerDown = "disableWifiOnPowerDown"
         static let wifiActionOnScreenUnlock = "wifiActionOnScreenUnlock"
@@ -106,6 +107,10 @@ final class Preferences {
 
     var bluetoothDevicesToDisconnect: [String] {
         didSet { defaults.set(bluetoothDevicesToDisconnect, forKey: Keys.bluetoothDevicesToDisconnectOnPowerDown) }
+    }
+
+    var allowDisconnectingInputDevices: Bool {
+        didSet { defaults.set(allowDisconnectingInputDevices, forKey: Keys.allowDisconnectingInputDevices) }
     }
 
     var bluetoothWakeAction: WakeAction {
@@ -156,6 +161,7 @@ final class Preferences {
 
         disconnectDevicesOnSleep = defaults.bool(forKey: Keys.disconnectBluetoothDevicesOnPowerDown)
         bluetoothDevicesToDisconnect = defaults.stringArray(forKey: Keys.bluetoothDevicesToDisconnectOnPowerDown) ?? []
+        allowDisconnectingInputDevices = defaults.bool(forKey: Keys.allowDisconnectingInputDevices)
 
         let btRaw = defaults.string(forKey: Keys.bluetoothActionOnScreenUnlock)
         bluetoothWakeAction = btRaw.flatMap(WakeAction.init) ?? .restore
@@ -183,18 +189,27 @@ final class Preferences {
         appLanguage = AppLanguage.current
     }
 
+    static func normalizedBluetoothAddress(_ address: String) -> String {
+        address
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ":", with: "-")
+            .lowercased()
+    }
+
     func isDeviceMarkedForDisconnect(address: String) -> Bool {
-        bluetoothDevicesToDisconnect.contains(address)
+        let target = Self.normalizedBluetoothAddress(address)
+        return bluetoothDevicesToDisconnect.contains { Self.normalizedBluetoothAddress($0) == target }
     }
 
     func setDeviceMarkedForDisconnect(address: String, disconnect: Bool) {
+        let target = Self.normalizedBluetoothAddress(address)
         var devices = bluetoothDevicesToDisconnect
         if disconnect {
-            if !devices.contains(address) {
+            if !devices.contains(where: { Self.normalizedBluetoothAddress($0) == target }) {
                 devices.append(address)
             }
         } else {
-            devices.removeAll { $0 == address }
+            devices.removeAll { Self.normalizedBluetoothAddress($0) == target }
         }
         bluetoothDevicesToDisconnect = devices
     }
@@ -204,6 +219,7 @@ final class Preferences {
             Keys.disableBluetoothOnPowerDown,
             Keys.disconnectBluetoothDevicesOnPowerDown,
             Keys.bluetoothDevicesToDisconnectOnPowerDown,
+            Keys.allowDisconnectingInputDevices,
             Keys.bluetoothActionOnScreenUnlock,
             Keys.disableWifiOnPowerDown,
             Keys.wifiActionOnScreenUnlock,
@@ -219,6 +235,7 @@ final class Preferences {
         disableBluetoothOnSleep = true
         disconnectDevicesOnSleep = false
         bluetoothDevicesToDisconnect = []
+        allowDisconnectingInputDevices = false
         bluetoothWakeAction = .restore
         disableWifiOnSleep = false
         wifiWakeAction = .nothing
