@@ -86,7 +86,7 @@ When you share Bluetooth headphones, earbuds (such as AirPods), or speakers betw
 
 ---
 
-## 🌟 Key Features (v2.5.1)
+## 🌟 Key Features (v2.5.2)
 
 1. **Ultra-Low Memory Footprint & Zero Shared Asset Overhead**
    - Resident physical memory optimized to **~12.0 MB** with true 0.0% CPU idling.

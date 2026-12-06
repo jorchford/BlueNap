@@ -16,6 +16,9 @@ final class BluetoothService: NSObject {
 
     private var centralManager: CBCentralManager?
     private var cachedLEPeripheralIDs: [String: UUID] = [:]
+    private var activeLEPeripherals: [UUID: CBPeripheral] = [:]
+    private var pendingLEDisconnectIDs: Set<UUID> = []
+    private var pendingLEReconnectIDs: Set<UUID> = []
     private var sleepConnectNotification: IOBluetoothUserNotification?
     private var sleepGuardHandler: ((String) -> Void)?
 
@@ -125,10 +128,12 @@ final class BluetoothService: NSObject {
         if device.isConnected() {
             // For BLE devices (especially BLE HID mice/remotes), IOBluetoothDevice.closeConnection()
             // clears DoNotAutoConnectBuiltInServices and causes bluetoothd to immediately reconnect.
-            // Use CoreBluetooth cancelPeripheralConnection:options: with DoNotAutoConnectBuiltInServices=true first.
+            // Moreover, bluetoothd ignores cancelPeripheralConnection:options: unless the peripheral
+            // is in this CBCentralManager session's connected map, so attach via connect() first (~0.4ms)
+            // and then issue cancelPeripheralConnection:options: with Force + DoNotAutoConnectBuiltInServices.
             if let lePeripheral = findConnectedLEPeripheral(for: device) {
                 cachedLEPeripheralIDs[Preferences.normalizedBluetoothAddress(address)] = lePeripheral.identifier
-                if cancelLEPeripheralConnection(lePeripheral) {
+                if requestLEDoNotAutoConnectDisconnect(lePeripheral) {
                     return true
                 }
             }
@@ -159,14 +164,17 @@ final class BluetoothService: NSObject {
         sleepConnectNotification?.unregister()
         sleepConnectNotification = nil
         sleepGuardHandler = nil
+        pendingLEDisconnectIDs.removeAll()
     }
 
-    @objc @MainActor private func handleBluetoothDeviceConnected(
+    @objc nonisolated private func handleBluetoothDeviceConnected(
         _: IOBluetoothUserNotification?,
         device: IOBluetoothDevice?
     ) {
         guard let address = device?.addressString, !address.isEmpty else { return }
-        sleepGuardHandler?(address)
+        Task { @MainActor [weak self] in
+            self?.sleepGuardHandler?(address)
+        }
     }
 
     /// Connect a paired Bluetooth device with async CoreBluetooth support for LE peripherals
@@ -180,6 +188,9 @@ final class BluetoothService: NSObject {
                 Log.bluetooth.info(
                     "Re-arming LE connect: \(address, privacy: .public) [\(peripheralID.uuidString, privacy: .public)]"
                 )
+                pendingLEDisconnectIDs.remove(peripheralID)
+                pendingLEReconnectIDs.insert(peripheralID)
+                activeLEPeripherals[peripheralID] = peripheral
                 manager.connect(peripheral, options: nil)
                 cachedLEPeripheralIDs.removeValue(forKey: key)
                 return true
@@ -268,47 +279,29 @@ final class BluetoothService: NSObject {
     }
 
     private func isAudioDevice(major: Int, lowerName: String) -> Bool {
-        major == kBluetoothDeviceClassMajorAudio ||
-            lowerName.contains("airpod") ||
-            lowerName.contains("headphone") ||
-            lowerName.contains("earphone") ||
-            lowerName.contains("buds") ||
-            lowerName.contains("speaker") ||
-            lowerName.contains("soundbar") ||
-            lowerName.contains("bose") ||
-            lowerName.contains("sony") ||
-            lowerName.contains("wh-") ||
-            lowerName.contains("wf-")
+        let keywords = ["airpod", "headphone", "earphone", "buds", "speaker", "soundbar", "bose", "sony", "wh-", "wf-"]
+        return major == kBluetoothDeviceClassMajorAudio || keywords.contains(where: lowerName.contains)
     }
 
     private func isRemoteDevice(major: Int, minor: Int, lowerName: String) -> Bool {
         if isExplicitCoreInputName(lowerName) {
             return false
         }
-        if lowerName.contains("rc001") || lowerName.contains("remote") || lowerName.contains("遥控") {
+        if ["rc001", "remote", "遥控"].contains(where: lowerName.contains) {
             return true
         }
-        let minor1 = minor & 0x30
-        let minor2 = minor & 0x0F
         return major == kBluetoothDeviceClassMajorPeripheral &&
-            minor1 == 0 &&
-            minor2 == kBluetoothDeviceClassMinorPeripheral2RemoteControl
+            (minor & 0x30) == 0 &&
+            (minor & 0x0F) == kBluetoothDeviceClassMinorPeripheral2RemoteControl
     }
 
     private func isExplicitCoreInputName(_ lowerName: String) -> Bool {
-        lowerName.contains("mouse") ||
-            lowerName.contains("trackball") ||
-            lowerName.contains("trackpad") ||
-            lowerName.contains("keyboard") ||
-            lowerName.contains("pointer") ||
-            lowerName.contains("magic mouse") ||
-            lowerName.contains("magic keyboard") ||
-            lowerName.contains("ergo") ||
-            lowerName.contains("mx master") ||
-            lowerName.contains("logitech mx") ||
-            lowerName.contains("鼠标") ||
-            lowerName.contains("键盘") ||
-            lowerName.contains("触控板")
+        let keywords = [
+            "mouse", "trackball", "trackpad", "keyboard", "pointer",
+            "magic mouse", "magic keyboard", "ergo", "mx master", "logitech mx",
+            "鼠标", "键盘", "触控板"
+        ]
+        return keywords.contains(where: lowerName.contains)
     }
 
     private func isInputDevice(major: Int, minor _: Int, lowerName: String) -> Bool {
@@ -316,20 +309,13 @@ final class BluetoothService: NSObject {
     }
 
     private func isPhoneDevice(major: Int, lowerName: String) -> Bool {
-        major == kBluetoothDeviceClassMajorPhone ||
-            lowerName.contains("iphone") ||
-            lowerName.contains("ipad") ||
-            lowerName.contains("galaxy") ||
-            lowerName.contains("pixel")
+        let keywords = ["iphone", "ipad", "galaxy", "pixel"]
+        return major == kBluetoothDeviceClassMajorPhone || keywords.contains(where: lowerName.contains)
     }
 
     private func isComputerDevice(major: Int, lowerName: String) -> Bool {
-        major == kBluetoothDeviceClassMajorComputer ||
-            lowerName.contains("macbook") ||
-            lowerName.contains("imac") ||
-            lowerName.contains("mac mini") ||
-            lowerName.contains("mac studio") ||
-            lowerName.contains("mac pro")
+        let keywords = ["macbook", "imac", "mac mini", "mac studio", "mac pro"]
+        return major == kBluetoothDeviceClassMajorComputer || keywords.contains(where: lowerName.contains)
     }
 }
 
@@ -389,6 +375,29 @@ extension BluetoothService: CBCentralManagerDelegate {
         )
     }
 
+    private func requestLEDoNotAutoConnectDisconnect(_ peripheral: CBPeripheral) -> Bool {
+        let manager = ensureCentralManager()
+        guard manager.state == .poweredOn else { return false }
+
+        let peripheralID = peripheral.identifier
+        activeLEPeripherals[peripheralID] = peripheral
+        pendingLEReconnectIDs.remove(peripheralID)
+
+        if peripheral.state == .connected {
+            pendingLEDisconnectIDs.remove(peripheralID)
+            return cancelLEPeripheralConnection(peripheral)
+        }
+
+        // Attach to the already-connected system peripheral first so bluetoothd registers it
+        // in this client session's connected map, then force-disconnect inside didConnect (~0.4ms).
+        pendingLEDisconnectIDs.insert(peripheralID)
+        Log.bluetooth.info(
+            "Attaching LE session before DoNotAutoConnect disconnect [uuid: \(peripheralID.uuidString, privacy: .public)]"
+        )
+        manager.connect(peripheral, options: nil)
+        return true
+    }
+
     private func cancelLEPeripheralConnection(_ peripheral: CBPeripheral) -> Bool {
         let manager = ensureCentralManager()
         guard manager.state == .poweredOn else { return false }
@@ -413,10 +422,63 @@ extension BluetoothService: CBCentralManagerDelegate {
         return true
     }
 
+    private func handleLEPeripheralDidConnect(identifier: UUID, name: String) {
+        guard let peripheral = activeLEPeripherals[identifier] else { return }
+        if pendingLEDisconnectIDs.remove(identifier) != nil {
+            Log.bluetooth.info(
+                "LE session attached for \(name, privacy: .public) [\(identifier.uuidString, privacy: .public)]; firing force disconnect"
+            )
+            _ = cancelLEPeripheralConnection(peripheral)
+        } else if pendingLEReconnectIDs.remove(identifier) != nil {
+            Log.bluetooth.info(
+                "LE peripheral reconnected on wake: \(name, privacy: .public) [\(identifier.uuidString, privacy: .public)]"
+            )
+            // Release BlueNap's client reference without forcing a system disconnect
+            ensureCentralManager().cancelPeripheralConnection(peripheral)
+            activeLEPeripherals.removeValue(forKey: identifier)
+        }
+    }
+
+    private func clearLEPeripheralState(identifier: UUID, name: String, event: String, errorDescription: String?) {
+        pendingLEDisconnectIDs.remove(identifier)
+        pendingLEReconnectIDs.remove(identifier)
+        activeLEPeripherals.removeValue(forKey: identifier)
+        let err = errorDescription ?? "none"
+        let uid = identifier.uuidString
+        Log.bluetooth.info(
+            "LE \(event, privacy: .public): \(name, privacy: .public) [\(uid, privacy: .public)] err:\(err, privacy: .public)"
+        )
+    }
+
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         let rawState = central.state.rawValue
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             Log.bluetooth.debug("CoreBluetooth central state: \(rawState)")
+            if rawState != CBManagerState.poweredOn.rawValue {
+                pendingLEDisconnectIDs.removeAll()
+                pendingLEReconnectIDs.removeAll()
+                activeLEPeripherals.removeAll()
+            }
         }
+    }
+
+    nonisolated func centralManager(_: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        let id = peripheral.identifier
+        let name = peripheral.name ?? ""
+        MainActor.assumeIsolated { handleLEPeripheralDidConnect(identifier: id, name: name) }
+    }
+
+    nonisolated func centralManager(_: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        let id = peripheral.identifier
+        let name = peripheral.name ?? ""
+        let err = error?.localizedDescription
+        MainActor.assumeIsolated { clearLEPeripheralState(identifier: id, name: name, event: "disconnected", errorDescription: err) }
+    }
+
+    nonisolated func centralManager(_: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        let id = peripheral.identifier
+        let name = peripheral.name ?? ""
+        let err = error?.localizedDescription
+        MainActor.assumeIsolated { clearLEPeripheralState(identifier: id, name: name, event: "attach failed", errorDescription: err) }
     }
 }

@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.5.2] - 2026-12-06
+
+### Fixed
+- **Fix BLE HID Force-Disconnect Session Attachment & MainActor Callback Crash (ref #1)**:
+  - Fixed a crash in `BluetoothService.handleBluetoothDeviceConnected(_:device:)` where `IOBluetooth` invokes connect notifications on `com.apple.bluetooth.iobluetooth.coordinatorQueue` rather than the main thread; marked the ObjC callback `nonisolated` and hopped safely to `@MainActor`.
+  - Fixed `CBCentralManager.cancelPeripheralConnection:options:` being ignored by `bluetoothd` for system-connected BLE HID peripherals when the app's own `CBCentralManager` had not yet attached to the peripheral: BlueNap now attaches via `connect(_:options:)` (~0.4ms for an already-connected peripheral) and immediately issues `cancelPeripheralConnection:options:` with `Force = true` and `DoNotAutoConnectBuiltInServices = true` inside `didConnect`.
+  - Cleanly releases BlueNap's client reference inside `didConnect` after wake reconnection without disconnecting the system HID link.
+
 ## [2.5.1] - 2026-12-06
 
 ### Fixed
