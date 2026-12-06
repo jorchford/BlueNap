@@ -40,7 +40,9 @@ final class PowerStateManager {
     private var lastWakeTimestamp: Date = .distantPast
     private let wakeDebounceInterval: TimeInterval = 1.0
     private var sleepReconnectAttempts: [String: Int] = [:]
+    private var lastSleepDisconnectTimestamps: [String: Date] = [:]
     private let maxSleepReconnectDisconnects = 6
+    private let sleepDisconnectCooldown: TimeInterval = 0.5
 
     private let preferences: Preferences
     private let bluetoothService: BluetoothService
@@ -115,6 +117,7 @@ final class PowerStateManager {
                 }
             }
             sleepReconnectAttempts.removeAll()
+            lastSleepDisconnectTimestamps.removeAll()
             startSleepReconnectGuardIfNeeded()
             appState.status = .snoozing(devicesCount: disconnectedCount)
         }
@@ -149,6 +152,7 @@ final class PowerStateManager {
         isSystemSleeping = false
         bluetoothService.stopSleepReconnectGuard()
         sleepReconnectAttempts.removeAll()
+        lastSleepDisconnectTimestamps.removeAll()
 
         appState.status = .transitioning(message: "Restoring connections...")
 
@@ -206,7 +210,7 @@ final class PowerStateManager {
         // Verify shortly after sleep initiation in case a BLE/HID device rebounds during transition
         let targets = preferences.bluetoothDevicesToDisconnect
         let forceInput = preferences.allowDisconnectingInputDevices
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self, isSystemSleeping, preferences.disconnectDevicesOnSleep else { return }
             for addr in targets where bluetoothService.isDeviceConnected(address: addr) {
                 Log.power.info("Post-sleep check: \(addr, privacy: .public) still connected; disconnecting again")
@@ -223,12 +227,19 @@ final class PowerStateManager {
         }
 
         let key = Preferences.normalizedBluetoothAddress(address)
+        let now = Date()
+        if let lastTime = lastSleepDisconnectTimestamps[key],
+           now.timeIntervalSince(lastTime) < sleepDisconnectCooldown {
+            return
+        }
+
         let attempts = sleepReconnectAttempts[key, default: 0]
         guard attempts < maxSleepReconnectDisconnects else {
             Log.power.warning("Reached max sleep anti-reconnect attempts for \(address, privacy: .public)")
             return
         }
         sleepReconnectAttempts[key] = attempts + 1
+        lastSleepDisconnectTimestamps[key] = now
 
         let forceInput = preferences.allowDisconnectingInputDevices
         Log.power.notice("Device \(address, privacy: .public) reconnected during sleep; disconnecting to prevent wake")

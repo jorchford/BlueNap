@@ -5,18 +5,24 @@
 //  Created on 2026-10-20.
 //
 
+import CoreBluetooth
 import Foundation
 import IOBluetooth
 import os
 
 @MainActor
-final class BluetoothService {
+final class BluetoothService: NSObject {
     static let shared = BluetoothService()
 
+    private var centralManager: CBCentralManager?
+    private var cachedLEPeripheralIDs: [String: UUID] = [:]
     private var sleepConnectNotification: IOBluetoothUserNotification?
     private var sleepGuardHandler: ((String) -> Void)?
 
-    private init() {}
+    override private init() {
+        super.init()
+        _ = ensureCentralManager()
+    }
 
     /// Query current Bluetooth controller power state via IOBluetoothPreference
     func isPowerOn() -> Bool {
@@ -77,8 +83,12 @@ final class BluetoothService {
         findDevice(address: address)?.isConnected() ?? false
     }
 
-    /// Determine whether a device should be proactively paged on wake
+    /// Determine whether a device should be re-armed/reconnected on wake without blocking the main thread
     func shouldAutoReconnectOnWake(address: String) -> Bool {
+        let key = Preferences.normalizedBluetoothAddress(address)
+        if cachedLEPeripheralIDs[key] != nil {
+            return true
+        }
         guard let device = findDevice(address: address) else { return true }
         let lowerName = (device.nameOrAddress ?? "").lowercased()
         let major = Int(device.deviceClassMajor)
@@ -113,6 +123,16 @@ final class BluetoothService {
             "Disconnecting \(address, privacy: .public) [\(name, privacy: .public)] m:\(major)/\(minor) force:\(forceInputDevice)"
         )
         if device.isConnected() {
+            // For BLE devices (especially BLE HID mice/remotes), IOBluetoothDevice.closeConnection()
+            // clears DoNotAutoConnectBuiltInServices and causes bluetoothd to immediately reconnect.
+            // Use CoreBluetooth cancelPeripheralConnection:options: with DoNotAutoConnectBuiltInServices=true first.
+            if let lePeripheral = findConnectedLEPeripheral(for: device) {
+                cachedLEPeripheralIDs[Preferences.normalizedBluetoothAddress(address)] = lePeripheral.identifier
+                if cancelLEPeripheralConnection(lePeripheral) {
+                    return true
+                }
+            }
+
             var status = device.closeConnection()
             Log.bluetooth.info("closeConnection for \(address, privacy: .public) returned: \(status)")
             if status != kIOReturnSuccess, device.isConnected() {
@@ -149,10 +169,25 @@ final class BluetoothService {
         sleepGuardHandler?(address)
     }
 
-    /// Connect a paired Bluetooth device with optional retry logic
+    /// Connect a paired Bluetooth device with async CoreBluetooth support for LE peripherals
     @discardableResult
     func connectDevice(address: String, maxRetries: Int = 2) async -> Bool {
-        guard let device = IOBluetoothDevice(addressString: address) else {
+        let key = Preferences.normalizedBluetoothAddress(address)
+        if let peripheralID = cachedLEPeripheralIDs[key] {
+            let manager = ensureCentralManager()
+            if manager.state == .poweredOn,
+               let peripheral = manager.retrievePeripherals(withIdentifiers: [peripheralID]).first {
+                Log.bluetooth.info(
+                    "Re-arming LE connect: \(address, privacy: .public) [\(peripheralID.uuidString, privacy: .public)]"
+                )
+                manager.connect(peripheral, options: nil)
+                cachedLEPeripheralIDs.removeValue(forKey: key)
+                return true
+            }
+            cachedLEPeripheralIDs.removeValue(forKey: key)
+        }
+
+        guard let device = findDevice(address: address) else {
             Log.bluetooth.error("Invalid Bluetooth address for connect: \(address, privacy: .public)")
             return false
         }
@@ -295,5 +330,93 @@ final class BluetoothService {
             lowerName.contains("mac mini") ||
             lowerName.contains("mac studio") ||
             lowerName.contains("mac pro")
+    }
+}
+
+// MARK: - CoreBluetooth LE HID Disconnect Helpers
+
+extension BluetoothService: CBCentralManagerDelegate {
+    @discardableResult
+    private func ensureCentralManager() -> CBCentralManager {
+        if let existing = centralManager {
+            return existing
+        }
+        let manager = CBCentralManager(
+            delegate: self,
+            queue: .main,
+            options: [CBCentralManagerOptionShowPowerAlertKey: false]
+        )
+        centralManager = manager
+        return manager
+    }
+
+    private func findConnectedLEPeripheral(for device: IOBluetoothDevice) -> CBPeripheral? {
+        let manager = ensureCentralManager()
+        guard manager.state == .poweredOn else { return nil }
+
+        let candidates = retrieveAllConnectedPeripherals(using: manager)
+        let peerSelector = Selector(("peer"))
+        if device.responds(to: peerSelector),
+           let peer = device.perform(peerSelector)?.takeUnretainedValue() as? CBPeer,
+           let exact = candidates.first(where: { $0.identifier == peer.identifier }) {
+            return exact
+        }
+
+        let deviceName = (device.name ?? device.nameOrAddress ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !deviceName.isEmpty else { return nil }
+
+        return candidates.first { peripheral in
+            guard let peripheralName = peripheral.name?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                !peripheralName.isEmpty else {
+                return false
+            }
+            return peripheralName.caseInsensitiveCompare(deviceName) == .orderedSame
+        }
+    }
+
+    private func retrieveAllConnectedPeripherals(using manager: CBCentralManager) -> [CBPeripheral] {
+        let allowAllSelector = Selector(("retrieveConnectedPeripheralsWithServices:allowAll:"))
+        if manager.responds(to: allowAllSelector) {
+            let imp = manager.method(for: allowAllSelector)
+            typealias RetrieveFn = @convention(c) (AnyObject, Selector, [CBUUID], Bool) -> [CBPeripheral]
+            let fn = unsafeBitCast(imp, to: RetrieveFn.self)
+            return fn(manager, allowAllSelector, [], true)
+        }
+        return manager.retrieveConnectedPeripherals(
+            withServices: [CBUUID(string: "1812"), CBUUID(string: "180F"), CBUUID(string: "180A")]
+        )
+    }
+
+    private func cancelLEPeripheralConnection(_ peripheral: CBPeripheral) -> Bool {
+        let manager = ensureCentralManager()
+        guard manager.state == .poweredOn else { return false }
+
+        let cancelWithOptions = Selector(("cancelPeripheralConnection:options:"))
+        if manager.responds(to: cancelWithOptions) {
+            let imp = manager.method(for: cancelWithOptions)
+            typealias CancelFn = @convention(c) (AnyObject, Selector, CBPeripheral, NSDictionary) -> Void
+            let fn = unsafeBitCast(imp, to: CancelFn.self)
+            let options: NSDictionary = [
+                "kCBCancelConnectOptionForce": true,
+                "kCBCancelConnectOptionDoNotAutoConnectBuiltInServices": true
+            ]
+            fn(manager, cancelWithOptions, peripheral, options)
+            Log.bluetooth.info(
+                "Requested CoreBluetooth DoNotAutoConnect disconnect [uuid: \(peripheral.identifier.uuidString, privacy: .public)]"
+            )
+            return true
+        }
+
+        manager.cancelPeripheralConnection(peripheral)
+        return true
+    }
+
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let rawState = central.state.rawValue
+        Task { @MainActor in
+            Log.bluetooth.debug("CoreBluetooth central state: \(rawState)")
+        }
     }
 }

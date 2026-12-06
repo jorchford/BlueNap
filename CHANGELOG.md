@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.5.1] - 2026-12-06
+
+### Fixed
+- **Prevent Immediate BLE HID Reconnection on Sleep (Fixes #1)**:
+  - Fixed an issue where BLE HID peripherals (such as BLE mice and voice remotes like RC001) immediately auto-reconnected after `IOBluetoothDevice.closeConnection()`, because macOS `IOBluetooth` invokes `cancelPeripheralConnection:force:` with `DoNotAutoConnectBuiltInServices = NO`.
+  - Added CoreBluetooth `CBCentralManager` disconnect integration passing `kCBCancelConnectOptionForce = true` and `kCBCancelConnectOptionDoNotAutoConnectBuiltInServices = true` for connected LE peripherals, preventing `bluetoothd` from auto-reconnecting built-in HID services during sleep.
+  - Added non-blocking async `CBCentralManager.connect(_:)` restoration on wake for previously disconnected LE peripherals and added a `0.5s` per-device cooldown to the sleep reconnection guard.
+
 ## [2.5.0] - 2026-12-06
 
 ### Added & Fixed
