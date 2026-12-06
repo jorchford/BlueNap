@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.5.3] - 2026-12-06
+
+### Fixed
+- **Zero-Latency CoreBluetooth LE Sleep Guard & Sliding-Window Reconnect Protection (ref #1)**:
+  - Replaced the per-sleep hard cap (`maxSleepReconnectDisconnects = 6`) in `PowerStateManager` with a 5-second sliding-window burst guard (up to 8 disconnects per 5s window, `0.12s` cooldown), allowing targeted BLE HID peripherals (such as Xiaomi RC001) to be blocked across an entire overnight sleep without hitting a permanent cutoff that let the 7th reconnect trigger a full wake.
+  - Added direct `CBCentralManager` LE connection-event registration (`registerForConnectionEventsWithOptions:` via `kCBConnectionEventMatchingOptionPeripheralUUIDs`) and persistent BLE UUID caching during sleep, eliminating the ~720 ms `IOBluetooth` notification lag and attaching/force-disconnecting before BLE HID activity can escalate `DarkWake` to `FullWake`.
+  - Prioritized CoreBluetooth active/recent peripheral lookup in `disconnectDevice`, added single-retry recovery when a stale `didDisconnectPeripheral` races with session attachment while the system LE link remains active, and cancelled pending wake-rearm requests (`cancelPendingWakeReconnects`) before entering sleep.
+
 ## [2.5.2] - 2026-12-06
 
 ### Fixed

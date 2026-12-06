@@ -39,10 +39,11 @@ final class PowerStateManager {
 
     private var lastWakeTimestamp: Date = .distantPast
     private let wakeDebounceInterval: TimeInterval = 1.0
-    private var sleepReconnectAttempts: [String: Int] = [:]
+    private var sleepDisconnectBurstTimestamps: [String: [Date]] = [:]
     private var lastSleepDisconnectTimestamps: [String: Date] = [:]
-    private let maxSleepReconnectDisconnects = 6
-    private let sleepDisconnectCooldown: TimeInterval = 0.5
+    private let sleepBurstWindow: TimeInterval = 5.0
+    private let maxSleepBurstDisconnects = 8
+    private let sleepDisconnectCooldown: TimeInterval = 0.12
 
     private let preferences: Preferences
     private let bluetoothService: BluetoothService
@@ -109,6 +110,7 @@ final class PowerStateManager {
             let targets = preferences.bluetoothDevicesToDisconnect
             let forceInput = preferences.allowDisconnectingInputDevices
             appState.status = .transitioning(message: "Disconnecting accessories...")
+            bluetoothService.cancelPendingWakeReconnects(for: targets)
             for addr in targets {
                 let wasConnected = connectedStates[addr] ?? false
                 if wasConnected {
@@ -116,7 +118,7 @@ final class PowerStateManager {
                     disconnectedCount += 1
                 }
             }
-            sleepReconnectAttempts.removeAll()
+            sleepDisconnectBurstTimestamps.removeAll()
             lastSleepDisconnectTimestamps.removeAll()
             startSleepReconnectGuardIfNeeded()
             appState.status = .snoozing(devicesCount: disconnectedCount)
@@ -151,7 +153,7 @@ final class PowerStateManager {
         lastWakeTimestamp = now
         isSystemSleeping = false
         bluetoothService.stopSleepReconnectGuard()
-        sleepReconnectAttempts.removeAll()
+        sleepDisconnectBurstTimestamps.removeAll()
         lastSleepDisconnectTimestamps.removeAll()
 
         appState.status = .transitioning(message: "Restoring connections...")
@@ -197,18 +199,18 @@ final class PowerStateManager {
     }
 
     private func startSleepReconnectGuardIfNeeded() {
-        guard preferences.disconnectDevicesOnSleep, !preferences.bluetoothDevicesToDisconnect.isEmpty else {
+        let targets = preferences.bluetoothDevicesToDisconnect
+        guard preferences.disconnectDevicesOnSleep, !targets.isEmpty else {
             bluetoothService.stopSleepReconnectGuard()
             return
         }
 
-        bluetoothService.startSleepReconnectGuard { [weak self] address in
+        bluetoothService.startSleepReconnectGuard(targetAddresses: targets) { [weak self] address in
             guard let self else { return }
             handleDeviceConnectedDuringSleep(address: address)
         }
 
         // Verify shortly after sleep initiation in case a BLE/HID device rebounds during transition
-        let targets = preferences.bluetoothDevicesToDisconnect
         let forceInput = preferences.allowDisconnectingInputDevices
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self, isSystemSleeping, preferences.disconnectDevicesOnSleep else { return }
@@ -222,7 +224,8 @@ final class PowerStateManager {
     private func handleDeviceConnectedDuringSleep(address: String) {
         guard isSystemSleeping,
               preferences.disconnectDevicesOnSleep,
-              preferences.isDeviceMarkedForDisconnect(address: address) else {
+              preferences.isDeviceMarkedForDisconnect(address: address),
+              bluetoothService.isDeviceConnected(address: address) else {
             return
         }
 
@@ -233,12 +236,20 @@ final class PowerStateManager {
             return
         }
 
-        let attempts = sleepReconnectAttempts[key, default: 0]
-        guard attempts < maxSleepReconnectDisconnects else {
-            Log.power.warning("Reached max sleep anti-reconnect attempts for \(address, privacy: .public)")
+        let burstWindow = sleepBurstWindow
+        var recent = (sleepDisconnectBurstTimestamps[key] ?? []).filter {
+            now.timeIntervalSince($0) < burstWindow
+        }
+        guard recent.count < maxSleepBurstDisconnects else {
+            sleepDisconnectBurstTimestamps[key] = recent
+            let count = recent.count
+            Log.power.warning(
+                "Throttling rapid sleep reconnect burst for \(address, privacy: .public) (\(count) in \(burstWindow)s)"
+            )
             return
         }
-        sleepReconnectAttempts[key] = attempts + 1
+        recent.append(now)
+        sleepDisconnectBurstTimestamps[key] = recent
         lastSleepDisconnectTimestamps[key] = now
 
         let forceInput = preferences.allowDisconnectingInputDevices
