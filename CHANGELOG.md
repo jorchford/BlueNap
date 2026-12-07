@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.5.4] - 2026-12-07
+
+### Fixed
+- **Fix BLE HID Mouse/Keyboard Permanent Lockout & Wake Reconnection (ref #1)**:
+  - Fixed a CoreBluetooth UUID cache pollution bug where `IOBluetoothDevice.peer.identifier` could overwrite the real BLE HID `CBPeripheral.identifier` in `cachedLEPeripheralIDs`, causing wake re-arm (`connect(_:options:)`) to target a non-existent phantom UUID while the real peripheral remained stuck with `DoNotAutoConnect`.
+  - Added `retrievePeripheralsWithTags:completion:` discovery (`_HID_DEVICE_`, `HasBuiltinServices`, `DoNotAutoConnect`) and self-healing recovery on wake and launch so any paired BLE HID peripheral still tagged `DoNotAutoConnect` is automatically re-armed regardless of `wasConnected`, `bluetoothWakeAction`, or current sleep mode.
+  - Fixed premature `leWakeRearmAddresses` removal when `CBCentralManager` had not yet reached `.poweredOn` on wake, and deferred re-arming until `.poweredOn`.
+  - Fixed `didConnect` immediately calling `cancelPeripheralConnection` on wake before `BTLEServer` took over the HID service; BlueNap now triggers `openConnection()` handoff and holds the client session for 1.2s–2.7s before releasing.
+  - Cancelled in-flight `.connecting` sleep attachments in `stopSleepReconnectGuard()`, persisted `leWakeRearmAddresses` to `UserDefaults`, and disabled `NSSupportsAutomaticTermination` / `NSSupportsSuddenTermination` so macOS does not terminate BlueNap in the background and cancel pending wake reconnects.
+  - Fixed Bluetooth device list not appearing on initial Settings open until toggling the HID switch, and deduplicated paired devices by normalized address.
+
 ## [2.5.3] - 2026-12-06
 
 ### Fixed

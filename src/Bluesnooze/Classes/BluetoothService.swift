@@ -15,13 +15,17 @@ final class BluetoothService: NSObject {
     static let shared = BluetoothService()
 
     private static let cachedUUIDsDefaultsKey = "Bluetooth.cachedLEPeripheralUUIDs"
+    static let wakeRearmDefaultsKey = "Bluetooth.leWakeRearmAddresses"
 
     var centralManager: CBCentralManager?
     var cachedLEPeripheralIDs: [String: UUID] = [:]
     var leAddressByPeripheralID: [UUID: String] = [:]
+    var knownLEPeripheralsByID: [UUID: CBPeripheral] = [:]
     var leWakeRearmAddresses: Set<String> = []
+    var leWakeRearmReleaseTasks: [UUID: Task<Void, Never>] = [:]
     var activeLEPeripherals: [UUID: CBPeripheral] = [:]
     var pendingLEDisconnectIDs: Set<UUID> = []
+    var pendingLEDisconnectSuppressAutoConnect: [UUID: Bool] = [:]
     var retriedLEDisconnectIDs: Set<UUID> = []
     var pendingLEReconnectIDs: Set<UUID> = []
     var recentLEConnectionEvents: [UUID: Date] = [:]
@@ -32,6 +36,7 @@ final class BluetoothService: NSObject {
     override private init() {
         super.init()
         loadPersistedLEMappings()
+        loadPersistedLEWakeRearmAddresses()
         _ = ensureCentralManager()
     }
 
@@ -69,8 +74,9 @@ final class BluetoothService: NSObject {
             return []
         }
 
-        let devices = paired.compactMap { device -> BluetoothDeviceInfo? in
-            guard let address = device.addressString, !address.isEmpty else { return nil }
+        var deduplicated: [String: BluetoothDeviceInfo] = [:]
+        for device in paired {
+            guard let address = device.addressString, !address.isEmpty else { continue }
             cacheLEIdentifierIfAvailable(for: device, address: address)
             let name = device.nameOrAddress ?? "Unknown Device"
             let lowerName = name.lowercased()
@@ -82,10 +88,10 @@ final class BluetoothService: NSObject {
             // CRITICAL SAFETY RULE:
             // Core input devices (mice, trackpads, keyboards) are hidden unless explicitly opted in.
             if isInput, !includeInputDevices {
-                return nil
+                continue
             }
 
-            return BluetoothDeviceInfo(
+            let info = BluetoothDeviceInfo(
                 id: address,
                 name: name,
                 address: address,
@@ -94,7 +100,17 @@ final class BluetoothService: NSObject {
                 category: category,
                 isInputDevice: isInput
             )
+            let key = Preferences.normalizedBluetoothAddress(address)
+            if let existing = deduplicated[key] {
+                if !existing.isConnected, info.isConnected {
+                    deduplicated[key] = info
+                }
+            } else {
+                deduplicated[key] = info
+            }
         }
+
+        let devices = Array(deduplicated.values)
 
         return devices.sorted { lhs, rhs in
             if lhs.isInputDevice != rhs.isInputDevice {
@@ -129,19 +145,39 @@ final class BluetoothService: NSObject {
         return category != .remote && category != .input
     }
 
-    /// Cancel any pending CoreBluetooth wake-rearm requests before entering a new sleep cycle
+    /// Cancel any in-flight CoreBluetooth wake-rearm requests before entering a new sleep cycle
     func cancelPendingWakeReconnects(for addresses: [String]) {
         let manager = ensureCentralManager()
         for address in addresses {
             let key = Preferences.normalizedBluetoothAddress(address)
-            leWakeRearmAddresses.remove(key)
-            guard let peripheralID = cachedLEPeripheralIDs[key],
-                  pendingLEReconnectIDs.remove(peripheralID) != nil else {
+            guard let peripheralID = cachedLEPeripheralIDs[key] else {
+                continue
+            }
+            leWakeRearmReleaseTasks.removeValue(forKey: peripheralID)?.cancel()
+            guard pendingLEReconnectIDs.remove(peripheralID) != nil else {
                 continue
             }
             if let peripheral = activeLEPeripherals.removeValue(forKey: peripheralID)
                 ?? retrieveLEPeripheral(by: peripheralID, using: manager),
                 manager.state == .poweredOn {
+                manager.cancelPeripheralConnection(peripheral)
+            }
+        }
+    }
+
+    /// Cancel all in-flight CoreBluetooth wake-rearm requests before powering off Bluetooth
+    func cancelAllPendingWakeReconnects() {
+        let manager = ensureCentralManager()
+        for task in leWakeRearmReleaseTasks.values {
+            task.cancel()
+        }
+        leWakeRearmReleaseTasks.removeAll()
+        let pendingIDs = pendingLEReconnectIDs
+        pendingLEReconnectIDs.removeAll()
+        guard manager.state == .poweredOn else { return }
+        for peripheralID in pendingIDs {
+            if let peripheral = activeLEPeripherals.removeValue(forKey: peripheralID)
+                ?? retrieveLEPeripheral(by: peripheralID, using: manager) {
                 manager.cancelPeripheralConnection(peripheral)
             }
         }
@@ -174,12 +210,14 @@ final class BluetoothService: NSObject {
             "Disconnecting \(address, privacy: .public) [\(name, privacy: .public)] m:\(major)/\(minor) force:\(forceInputDevice)"
         )
 
-        // Check CoreBluetooth LE path first (handles DarkWake BLE links even before IOBluetooth shim updates)
+        // Check CoreBluetooth LE path first (handles DarkWake BLE links even before IOBluetooth shim updates).
+        // Always pass DoNotAutoConnectBuiltInServices during sleep disconnect so BTLEServer cleanly steps aside
+        // instead of reconnecting 5 times in a row and permanently stripping the HasBuiltinServices tag (strike #5).
+        // Wake re-arm persists the validated CoreBluetooth UUID and reconnects on wake to clear DoNotAutoConnect.
         if let lePeripheral = findConnectedOrRecentLEPeripheral(for: device, address: address) {
-            let key = Preferences.normalizedBluetoothAddress(address)
             recordLEMapping(address: address, peripheralID: lePeripheral.identifier)
-            leWakeRearmAddresses.insert(key)
-            if requestLEDoNotAutoConnectDisconnect(lePeripheral) {
+            markLEWakeRearmNeeded(address: address)
+            if requestLEDisconnect(lePeripheral, suppressBuiltInAutoConnect: true) {
                 return true
             }
         }
@@ -218,7 +256,9 @@ final class BluetoothService: NSObject {
         sleepGuardHandler = nil
         sleepTargetAddresses.removeAll()
         setLEConnectionEventOptions(for: [])
+        cancelPendingLESleepAttachments()
         pendingLEDisconnectIDs.removeAll()
+        pendingLEDisconnectSuppressAutoConnect.removeAll()
         retriedLEDisconnectIDs.removeAll()
         recentLEConnectionEvents.removeAll()
     }
@@ -236,21 +276,8 @@ final class BluetoothService: NSObject {
     /// Connect a paired Bluetooth device with async CoreBluetooth support for LE peripherals
     @discardableResult
     func connectDevice(address: String, maxRetries: Int = 2) async -> Bool {
-        let key = Preferences.normalizedBluetoothAddress(address)
-        if leWakeRearmAddresses.remove(key) != nil, let peripheralID = cachedLEPeripheralIDs[key] {
-            let manager = ensureCentralManager()
-            if manager.state == .poweredOn,
-               let peripheral = retrieveLEPeripheral(by: peripheralID, using: manager) {
-                Log.bluetooth.info(
-                    "Re-arming LE connect: \(address, privacy: .public) [\(peripheralID.uuidString, privacy: .public)]"
-                )
-                pendingLEDisconnectIDs.remove(peripheralID)
-                retriedLEDisconnectIDs.remove(peripheralID)
-                pendingLEReconnectIDs.insert(peripheralID)
-                activeLEPeripherals[peripheralID] = peripheral
-                manager.connect(peripheral, options: nil)
-                return true
-            }
+        if needsLEWakeRearm(address: address) {
+            return rearmLEDeviceOnWake(address: address)
         }
 
         guard let device = findDevice(address: address) else {

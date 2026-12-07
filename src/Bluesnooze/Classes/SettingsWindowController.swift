@@ -59,6 +59,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        AppState.shared.refreshHardwareStates()
     }
 
     func updateWindowTitle() {

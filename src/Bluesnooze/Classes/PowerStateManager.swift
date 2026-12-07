@@ -103,6 +103,7 @@ final class PowerStateManager {
             if bluetoothService.hasConnectedInputDevice() {
                 Log.power.warning("Notice: Bluetooth input device connected while disabling Bluetooth on sleep")
             }
+            bluetoothService.cancelAllPendingWakeReconnects()
             appState.status = .transitioning(message: "Turning off Bluetooth...")
             bluetoothService.setPower(on: false)
             appState.status = .snoozing(devicesCount: 0)
@@ -258,12 +259,20 @@ final class PowerStateManager {
     }
 
     private func reconnectAccessoriesIfNeeded() async {
-        guard preferences.disconnectDevicesOnSleep else { return }
-
         // Allow controller a brief moment to stabilize
         try? await Task.sleep(nanoseconds: 400_000_000)
 
+        // Always re-arm any LE peripherals previously disconnected with DoNotAutoConnect
+        // (and self-heal any paired HID peripherals still carrying the DoNotAutoConnect tag),
+        // regardless of wake action, prior connection snapshot, or current sleep mode.
+        bluetoothService.rearmAllPendingLEDevicesOnWake()
+
+        guard preferences.disconnectDevicesOnSleep else { return }
+
         for address in preferences.bluetoothDevicesToDisconnect {
+            if bluetoothService.needsLEWakeRearm(address: address) {
+                continue
+            }
             guard bluetoothService.shouldAutoReconnectOnWake(address: address) else { continue }
             let wasConnected = prevConnectedDevices[address] ?? false
             if preferences.bluetoothWakeAction == .enable || wasConnected {

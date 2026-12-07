@@ -54,6 +54,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         Bundle.setupLocalizationSwizzling()
         ProcessInfo.processInfo.disableSuddenTermination()
+        ProcessInfo.processInfo.disableAutomaticTermination("BlueNap monitors system sleep/wake events in the background")
 
         let localizedAppName = Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] as? String
             ?? Bundle.main.localizedInfoDictionary?["CFBundleName"] as? String

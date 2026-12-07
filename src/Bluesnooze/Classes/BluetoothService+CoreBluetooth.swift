@@ -45,17 +45,65 @@ extension BluetoothService: CBCentralManagerDelegate {
         }
     }
 
-    func cacheLEIdentifierIfAvailable(for device: IOBluetoothDevice, address: String) {
-        let peerSelector = NSSelectorFromString("peer")
-        if device.responds(to: peerSelector),
-           let peer = device.perform(peerSelector)?.takeUnretainedValue() as? CBPeer {
-            recordLEMapping(address: address, peripheralID: peer.identifier)
+    func peripheralTags(for peripheral: CBPeripheral) -> [String] {
+        let getTagsSelector = NSSelectorFromString("getTags")
+        guard peripheral.responds(to: getTagsSelector),
+              let raw = peripheral.perform(getTagsSelector)?.takeUnretainedValue() as? [String] else {
+            return []
         }
+        return raw
+    }
+
+    func peripheralHasTag(_ peripheral: CBPeripheral, tag: String) -> Bool {
+        let hasTagSelector = NSSelectorFromString("hasTag:")
+        if peripheral.responds(to: hasTagSelector) {
+            let imp = peripheral.method(for: hasTagSelector)
+            typealias HasTagFn = @convention(c) (AnyObject, Selector, NSString) -> Bool
+            let fn = unsafeBitCast(imp, to: HasTagFn.self)
+            return fn(peripheral, hasTagSelector, tag as NSString)
+        }
+        return peripheralTags(for: peripheral).contains(tag)
+    }
+
+    func isValidatedLEPeripheral(_ peripheral: CBPeripheral, connectedIDs: Set<UUID> = []) -> Bool {
+        if connectedIDs.contains(peripheral.identifier) || knownLEPeripheralsByID[peripheral.identifier] != nil {
+            return true
+        }
+        if let name = peripheral.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return true
+        }
+        return !peripheralTags(for: peripheral).isEmpty
+    }
+
+    func cacheLEIdentifierIfAvailable(for device: IOBluetoothDevice, address: String) {
+        let key = Preferences.normalizedBluetoothAddress(address)
+        guard let manager = centralManager, manager.state == .poweredOn else { return }
+
+        // Never overwrite an already-validated CoreBluetooth BLE UUID with IOBluetoothDevice.peer,
+        // because IOBluetoothDevice.peer.identifier can be a synthetic Classic/shim UUID that does
+        // not match the real BLE HID CBPeripheral UUID in bluetoothd.
+        if let existingID = cachedLEPeripheralIDs[key],
+           let existing = retrieveLEPeripheral(by: existingID, using: manager),
+           isValidatedLEPeripheral(existing) {
+            return
+        }
+
+        let peerSelector = NSSelectorFromString("peer")
+        guard device.responds(to: peerSelector),
+              let peer = device.perform(peerSelector)?.takeUnretainedValue() as? CBPeer,
+              let candidate = retrieveLEPeripheral(by: peer.identifier, using: manager),
+              isValidatedLEPeripheral(candidate) else {
+            return
+        }
+        recordLEMapping(address: address, peripheralID: candidate.identifier)
     }
 
     func retrieveLEPeripheral(by identifier: UUID, using manager: CBCentralManager) -> CBPeripheral? {
         if let active = activeLEPeripherals[identifier] {
             return active
+        }
+        if let known = knownLEPeripheralsByID[identifier] {
+            return known
         }
         return manager.retrievePeripherals(withIdentifiers: [identifier]).first
     }
@@ -96,6 +144,7 @@ extension BluetoothService: CBCentralManagerDelegate {
             }
             return peripheralName.caseInsensitiveCompare(deviceName) == .orderedSame
         }) {
+            knownLEPeripheralsByID[matched.identifier] = matched
             recordLEMapping(address: address, peripheralID: matched.identifier)
             return matched
         }
@@ -121,22 +170,30 @@ extension BluetoothService: CBCentralManagerDelegate {
 
         var targetUUIDs: [UUID] = []
         let connectedPeripherals = retrieveAllConnectedPeripherals(using: manager)
+        let connectedIDs = Set(connectedPeripherals.map(\.identifier))
         for address in sleepTargetAddresses {
             let key = Preferences.normalizedBluetoothAddress(address)
             if let device = findDevice(address: address) {
-                cacheLEIdentifierIfAvailable(for: device, address: address)
-                if cachedLEPeripheralIDs[key] == nil,
-                   let deviceName = (device.name ?? device.nameOrAddress)?
-                   .trimmingCharacters(in: .whitespacesAndNewlines),
-                   !deviceName.isEmpty,
+                let deviceName = (device.name ?? device.nameOrAddress)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !deviceName.isEmpty,
                    let matched = connectedPeripherals.first(where: {
                        $0.name?.trimmingCharacters(in: .whitespacesAndNewlines)
                            .caseInsensitiveCompare(deviceName) == .orderedSame
+                   }) ?? knownLEPeripheralsByID.values.first(where: {
+                       $0.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                           .caseInsensitiveCompare(deviceName) == .orderedSame
                    }) {
+                    knownLEPeripheralsByID[matched.identifier] = matched
                     recordLEMapping(address: address, peripheralID: matched.identifier)
+                } else {
+                    cacheLEIdentifierIfAvailable(for: device, address: address)
                 }
             }
-            if let uuid = cachedLEPeripheralIDs[key], !targetUUIDs.contains(uuid) {
+            if let uuid = cachedLEPeripheralIDs[key],
+               let candidate = retrieveLEPeripheral(by: uuid, using: manager),
+               isValidatedLEPeripheral(candidate, connectedIDs: connectedIDs),
+               !targetUUIDs.contains(uuid) {
                 targetUUIDs.append(uuid)
             }
         }
@@ -161,19 +218,22 @@ extension BluetoothService: CBCentralManagerDelegate {
         }
     }
 
-    func requestLEDoNotAutoConnectDisconnect(_ peripheral: CBPeripheral) -> Bool {
+    func requestLEDisconnect(_ peripheral: CBPeripheral, suppressBuiltInAutoConnect: Bool) -> Bool {
         let manager = ensureCentralManager()
         guard manager.state == .poweredOn else { return false }
 
         let peripheralID = peripheral.identifier
         let tracked = activeLEPeripherals[peripheralID] ?? peripheral
         activeLEPeripherals[peripheralID] = tracked
+        knownLEPeripheralsByID[peripheralID] = tracked
+        leWakeRearmReleaseTasks.removeValue(forKey: peripheralID)?.cancel()
         pendingLEReconnectIDs.remove(peripheralID)
+        pendingLEDisconnectSuppressAutoConnect[peripheralID] = suppressBuiltInAutoConnect
 
         if tracked.state == .connected {
             pendingLEDisconnectIDs.remove(peripheralID)
             retriedLEDisconnectIDs.remove(peripheralID)
-            return cancelLEPeripheralConnection(tracked)
+            return cancelLEPeripheralConnection(tracked, suppressBuiltInAutoConnect: suppressBuiltInAutoConnect)
         }
 
         if pendingLEDisconnectIDs.contains(peripheralID), tracked.state == .connecting {
@@ -181,16 +241,20 @@ extension BluetoothService: CBCentralManagerDelegate {
         }
 
         // Attach to the system-connected peripheral first so bluetoothd registers it in this
-        // client session's connected map, then issue Force + DoNotAutoConnect inside didConnect (~5ms).
+        // client session's connected map, then issue Force disconnect inside didConnect (~5ms).
         pendingLEDisconnectIDs.insert(peripheralID)
+        let uid = peripheralID.uuidString
         Log.bluetooth.info(
-            "Attaching LE session before DoNotAutoConnect disconnect [uuid: \(peripheralID.uuidString, privacy: .public)]"
+            "Attaching LE session before disconnect [uuid: \(uid, privacy: .public) suppressAuto:\(suppressBuiltInAutoConnect)]"
         )
         manager.connect(tracked, options: nil)
         return true
     }
 
-    private func cancelLEPeripheralConnection(_ peripheral: CBPeripheral) -> Bool {
+    private func cancelLEPeripheralConnection(
+        _ peripheral: CBPeripheral,
+        suppressBuiltInAutoConnect: Bool
+    ) -> Bool {
         let manager = ensureCentralManager()
         guard manager.state == .poweredOn else { return false }
 
@@ -199,13 +263,14 @@ extension BluetoothService: CBCentralManagerDelegate {
             let imp = manager.method(for: cancelWithOptions)
             typealias CancelFn = @convention(c) (AnyObject, Selector, CBPeripheral, NSDictionary) -> Void
             let fn = unsafeBitCast(imp, to: CancelFn.self)
-            let options: NSDictionary = [
-                "kCBCancelConnectOptionForce": true,
-                "kCBCancelConnectOptionDoNotAutoConnectBuiltInServices": true
-            ]
-            fn(manager, cancelWithOptions, peripheral, options)
+            var rawOptions: [String: Any] = ["kCBCancelConnectOptionForce": true]
+            if suppressBuiltInAutoConnect {
+                rawOptions["kCBCancelConnectOptionDoNotAutoConnectBuiltInServices"] = true
+            }
+            fn(manager, cancelWithOptions, peripheral, rawOptions as NSDictionary)
+            let uid = peripheral.identifier.uuidString
             Log.bluetooth.info(
-                "Requested CoreBluetooth DoNotAutoConnect disconnect [uuid: \(peripheral.identifier.uuidString, privacy: .public)]"
+                "Requested CoreBluetooth force disconnect [uuid: \(uid, privacy: .public) suppressAuto:\(suppressBuiltInAutoConnect)]"
             )
             return true
         }
@@ -214,7 +279,7 @@ extension BluetoothService: CBCentralManagerDelegate {
         return true
     }
 
-    private func resolveAddress(forPeripheralID identifier: UUID, name: String) -> String? {
+    func resolveAddress(forPeripheralID identifier: UUID, name: String) -> String? {
         if let mapped = leAddressByPeripheralID[identifier] {
             return mapped
         }
@@ -247,22 +312,21 @@ extension BluetoothService: CBCentralManagerDelegate {
         guard let peripheral = activeLEPeripherals[identifier] else { return }
         if pendingLEDisconnectIDs.remove(identifier) != nil {
             retriedLEDisconnectIDs.remove(identifier)
+            let suppress = pendingLEDisconnectSuppressAutoConnect.removeValue(forKey: identifier) ?? false
             Log.bluetooth.info(
                 "LE session attached for \(name, privacy: .public) [\(identifier.uuidString, privacy: .public)]; firing force disconnect"
             )
-            _ = cancelLEPeripheralConnection(peripheral)
+            _ = cancelLEPeripheralConnection(peripheral, suppressBuiltInAutoConnect: suppress)
         } else if pendingLEReconnectIDs.remove(identifier) != nil {
-            Log.bluetooth.info(
-                "LE peripheral reconnected on wake: \(name, privacy: .public) [\(identifier.uuidString, privacy: .public)]"
-            )
-            ensureCentralManager().cancelPeripheralConnection(peripheral)
-            activeLEPeripherals.removeValue(forKey: identifier)
+            handleLEWakeReconnectCompleted(peripheral: peripheral, name: name)
         }
     }
 
     private func clearLEPeripheralState(identifier: UUID, name: String, event: String, errorDescription: String?) {
         let wasPendingDisconnect = pendingLEDisconnectIDs.remove(identifier) != nil
+        let suppress = pendingLEDisconnectSuppressAutoConnect.removeValue(forKey: identifier) ?? false
         pendingLEReconnectIDs.remove(identifier)
+        leWakeRearmReleaseTasks.removeValue(forKey: identifier)?.cancel()
         recentLEConnectionEvents.removeValue(forKey: identifier)
         activeLEPeripherals.removeValue(forKey: identifier)
         let err = errorDescription ?? "none"
@@ -279,7 +343,7 @@ extension BluetoothService: CBCentralManagerDelegate {
            manager.state == .poweredOn,
            let stillConnected = retrieveAllConnectedPeripherals(using: manager).first(where: { $0.identifier == identifier }) {
             retriedLEDisconnectIDs.insert(identifier)
-            _ = requestLEDoNotAutoConnectDisconnect(stillConnected)
+            _ = requestLEDisconnect(stillConnected, suppressBuiltInAutoConnect: suppress)
         } else {
             retriedLEDisconnectIDs.remove(identifier)
         }
@@ -292,15 +356,32 @@ extension BluetoothService: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             Log.bluetooth.debug("CoreBluetooth central state: \(rawState)")
             if rawState == CBManagerState.poweredOn.rawValue {
+                refreshKnownLEHIDPeripherals(recoverDoNotAutoConnect: sleepGuardHandler == nil)
                 if sleepGuardHandler != nil {
                     registerLEConnectionEventsForSleepTargets()
                 }
+                if SettingsWindowController.shared.isWindowVisible {
+                    AppState.shared.refreshHardwareStates()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        if SettingsWindowController.shared.isWindowVisible {
+                            AppState.shared.refreshHardwareStates()
+                        }
+                    }
+                }
             } else {
+                for task in leWakeRearmReleaseTasks.values {
+                    task.cancel()
+                }
+                leWakeRearmReleaseTasks.removeAll()
                 pendingLEDisconnectIDs.removeAll()
+                pendingLEDisconnectSuppressAutoConnect.removeAll()
                 retriedLEDisconnectIDs.removeAll()
                 pendingLEReconnectIDs.removeAll()
                 recentLEConnectionEvents.removeAll()
                 activeLEPeripherals.removeAll()
+                if SettingsWindowController.shared.isWindowVisible {
+                    AppState.shared.refreshHardwareStates()
+                }
             }
         }
     }

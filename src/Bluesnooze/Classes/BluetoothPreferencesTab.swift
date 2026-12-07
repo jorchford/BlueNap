@@ -96,7 +96,14 @@ struct BluetoothPreferencesTab: View {
                 preferences.disconnectDevicesOnSleep = true
                 preferences.disableBluetoothOnSleep = false
                 preferences.setDeviceMarkedForDisconnect(address: "A8-66-7F-3B-21-9C", disconnect: true)
-                appState.refreshHardwareStates()
+            }
+            appState.refreshHardwareStates()
+            if appState.pairedDevices.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    if SettingsWindowController.shared.isWindowVisible, appState.pairedDevices.isEmpty {
+                        appState.refreshHardwareStates()
+                    }
+                }
             }
         }
     }
