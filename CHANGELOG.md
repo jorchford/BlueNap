@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.5.5] - 2026-12-09
+
+### Fixed
+- **Fix Wi-Fi Auto-Binding Apply Crash on Background Thread**:
+  - Removed `@MainActor` isolation from `extension Bundle` in `Localization.swift` (keeping `@MainActor` only on `isSwizzled` and `setupLocalizationSwizzling()`), so `Bundle.customLocalizedString(forKey:value:table:)` can be safely called from background threads such as `WiFiAutoBindingService.restoreDHCP(serviceName:ssid:)` without triggering a `_dispatch_assert_queue_fail` crash.
+
 ## [2.5.4] - 2026-12-07
 
 ### Fixed

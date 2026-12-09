@@ -2,8 +2,8 @@
 # frozen_string_literal: true
 
 cask "bluenap" do
-  version "2.5.4"
-  sha256 "1792e0f91c3f60fb1f733c2025e94b4d1d2d0deef5cfcf4f940ee578d25b781d"
+  version "2.5.5"
+  sha256 "515b2bd577bfbc4506e17238df072182ae826aba5d25c800af415370646e4f1e"
 
   url "https://github.com/jorchford/BlueNap/releases/download/v#{version}/BlueNap.dmg"
   name "BlueNap"

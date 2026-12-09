@@ -113,11 +113,10 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-@MainActor
 extension Bundle {
-    private static var isSwizzled = false
+    @MainActor private static var isSwizzled = false
 
-    static func setupLocalizationSwizzling() {
+    @MainActor static func setupLocalizationSwizzling() {
         guard !isSwizzled else { return }
         isSwizzled = true
 

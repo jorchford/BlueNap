@@ -318,7 +318,7 @@ extension AppDelegate {
                 item.toolTip = NSLocalizedString("Exit to Background Description", comment: "")
             } else if item.action == #selector(websiteClicked(_:)) {
                 item.title = NSLocalizedString("Website", comment: "")
-                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.5.4"
+                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.5.5"
                 item.toolTip = "BlueNap v\(version)"
             } else if item.action == #selector(quitClicked(_:)) {
                 item.title = NSLocalizedString("Quit", comment: "")
