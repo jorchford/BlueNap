@@ -53,6 +53,8 @@ extension AppDelegate {
         ))
         hideIconMenuItem?.setAccessibilityIdentifier("AppDelegate.hideIconMenuItem")
 
+        scheduleMenuItem?.setAccessibilityIdentifier("AppDelegate.scheduleMenuItem")
+        startupMenuItem?.setAccessibilityIdentifier("AppDelegate.startupMenuItem")
         websiteMenuItem?.setAccessibilityIdentifier("AppDelegate.websiteMenuItem")
         quitMenuItem?.setAccessibilityIdentifier("AppDelegate.quitMenuItem")
     }

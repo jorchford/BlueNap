@@ -143,6 +143,26 @@ extension AppDelegate {
     }
 
     private func appendGeneralMenuItems(to menu: NSMenu) {
+        menu.addItem(.separator())
+
+        let schedItem = NSMenuItem(
+            title: NSLocalizedString("Power Schedules…", comment: ""),
+            action: #selector(openSchedulePreferencesClicked(_:)),
+            keyEquivalent: ""
+        )
+        schedItem.target = self
+        menu.addItem(schedItem)
+        scheduleMenuItem = schedItem
+
+        let startItem = NSMenuItem(
+            title: NSLocalizedString("Startup Programs…", comment: ""),
+            action: #selector(openStartupPreferencesClicked(_:)),
+            keyEquivalent: ""
+        )
+        startItem.target = self
+        menu.addItem(startItem)
+        startupMenuItem = startItem
+
         let prefsItem = NSMenuItem(
             title: NSLocalizedString("Preferences…", comment: ""),
             action: #selector(openPreferencesClicked(_:)),
@@ -212,6 +232,8 @@ extension AppDelegate {
         wifiActionOnScreenUnlockRestore = nil
         wifiActionOnScreenUnlockEnable = nil
         wifiActionOnScreenUnlockNothing = nil
+        scheduleMenuItem = nil
+        startupMenuItem = nil
         hideIconMenuItem = nil
     }
 
@@ -300,31 +322,52 @@ extension AppDelegate {
 
     private func localizeTopLevelMenuItems(in statusMenu: NSMenu) {
         for item in statusMenu.items {
-            if item.submenu == bluetoothMenu {
-                item.title = NSLocalizedString("Bluetooth", comment: "")
-                bluetoothMenu?.title = NSLocalizedString("Bluetooth", comment: "")
-            } else if item == languageMenuItem || item.submenu == languageMenu {
-                item.title = NSLocalizedString("Language", comment: "")
-                languageMenu?.title = NSLocalizedString("Language", comment: "")
-            } else if item.submenu != nil {
-                item.title = NSLocalizedString("Wi-Fi", comment: "")
-                item.submenu?.title = NSLocalizedString("Wi-Fi", comment: "")
-            } else if item.action == #selector(openPreferencesClicked(_:)) {
-                item.title = NSLocalizedString("Preferences…", comment: "")
-            } else if item == hideIconMenuItem {
-                item.title = activePreferences.hideIcon
-                    ? NSLocalizedString("Show icon", comment: "")
-                    : NSLocalizedString("Exit to Background", comment: "")
-                item.toolTip = NSLocalizedString("Exit to Background Description", comment: "")
-            } else if item.action == #selector(websiteClicked(_:)) {
-                item.title = NSLocalizedString("Website", comment: "")
-                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.5.5"
-                item.toolTip = "BlueNap v\(version)"
-            } else if item.action == #selector(quitClicked(_:)) {
-                item.title = NSLocalizedString("Quit", comment: "")
-            } else if !item.isSeparatorItem, !item.title.isEmpty {
-                localizeMenuItem(item)
+            if localizeTopLevelSubmenu(for: item) {
+                continue
             }
+            localizeTopLevelAction(for: item)
+        }
+    }
+
+    private func localizeTopLevelSubmenu(for item: NSMenuItem) -> Bool {
+        if item.submenu == bluetoothMenu {
+            item.title = NSLocalizedString("Bluetooth", comment: "")
+            bluetoothMenu?.title = NSLocalizedString("Bluetooth", comment: "")
+            return true
+        }
+        if item == languageMenuItem || item.submenu == languageMenu {
+            item.title = NSLocalizedString("Language", comment: "")
+            languageMenu?.title = NSLocalizedString("Language", comment: "")
+            return true
+        }
+        if item.submenu != nil {
+            item.title = NSLocalizedString("Wi-Fi", comment: "")
+            item.submenu?.title = NSLocalizedString("Wi-Fi", comment: "")
+            return true
+        }
+        return false
+    }
+
+    private func localizeTopLevelAction(for item: NSMenuItem) {
+        if item == scheduleMenuItem || item.action == #selector(openSchedulePreferencesClicked(_:)) {
+            item.title = NSLocalizedString("Power Schedules…", comment: "")
+        } else if item == startupMenuItem || item.action == #selector(openStartupPreferencesClicked(_:)) {
+            item.title = NSLocalizedString("Startup Programs…", comment: "")
+        } else if item.action == #selector(openPreferencesClicked(_:)) {
+            item.title = NSLocalizedString("Preferences…", comment: "")
+        } else if item == hideIconMenuItem {
+            item.title = activePreferences.hideIcon
+                ? NSLocalizedString("Show icon", comment: "")
+                : NSLocalizedString("Exit to Background", comment: "")
+            item.toolTip = NSLocalizedString("Exit to Background Description", comment: "")
+        } else if item.action == #selector(websiteClicked(_:)) {
+            item.title = NSLocalizedString("Website", comment: "")
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.6.0"
+            item.toolTip = "BlueNap v\(version)"
+        } else if item.action == #selector(quitClicked(_:)) {
+            item.title = NSLocalizedString("Quit", comment: "")
+        } else if !item.isSeparatorItem, !item.title.isEmpty {
+            localizeMenuItem(item)
         }
     }
 

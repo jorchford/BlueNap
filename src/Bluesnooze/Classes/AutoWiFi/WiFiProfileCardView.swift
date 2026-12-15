@@ -46,7 +46,7 @@ struct WiFiProfileCardView: View {
                         }
                     }
 
-                    Text("IP: \(profile.staticIP)  •  Gateway: \(profile.router)")
+                    Text("IP: \(profile.staticIP)  •  \(NSLocalizedString("Gateway Router", comment: "")): \(profile.router)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospaced()

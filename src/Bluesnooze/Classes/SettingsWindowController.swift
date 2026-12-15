@@ -14,6 +14,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
     private var hostingController: NSHostingController<AnyView>?
+    private(set) var hasEverOpenedWindow = false
 
     var isWindowVisible: Bool {
         window?.isVisible == true
@@ -28,11 +29,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func showSettings() {
+    func showSettings(selecting tab: SettingsTab? = nil) {
+        hasEverOpenedWindow = true
+        if let tab {
+            AppState.shared.selectedTab = tab
+        }
         if window == nil {
             let controller = NSHostingController(rootView: AnyView(PreferencesView()))
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 640, height: 550),
+                contentRect: NSRect(x: 0, y: 0, width: 780, height: 580),
                 styleMask: [.titled, .closable, .miniaturizable],
                 backing: .buffered,
                 defer: false

@@ -6,6 +6,7 @@
 //
 
 import Cocoa
+import Darwin
 import os
 
 extension AppDelegate {
@@ -180,6 +181,14 @@ extension AppDelegate {
 
     // MARK: - General Actions
 
+    @IBAction func openSchedulePreferencesClicked(_: Any) {
+        SettingsWindowController.shared.showSettings(selecting: .schedule)
+    }
+
+    @IBAction func openStartupPreferencesClicked(_: Any) {
+        SettingsWindowController.shared.showSettings(selecting: .startup)
+    }
+
     @IBAction func openPreferencesClicked(_: Any) {
         SettingsWindowController.shared.showSettings()
     }
@@ -250,9 +259,83 @@ extension AppDelegate {
         }
     }
 
-    // MARK: - Memory Helpers
+    // MARK: - Memory Helpers & Clean Background Relaunch
 
     func trimMemoryFootprint() {
         SettingsWindowController.shared.performDeepMemoryPurge()
+    }
+
+    func shouldRelaunchCleanForBackgroundMode() -> Bool {
+        guard !isRelaunchingToBackground else { return false }
+        let args = CommandLine.arguments
+        if args.contains("--screenshot") || args.contains("--dump-menu") {
+            return false
+        }
+        return SettingsWindowController.shared.hasEverOpenedWindow
+            || currentPhysicalFootprintBytes() > 16 * 1024 * 1024
+    }
+
+    func relaunchCleanInBackground() {
+        guard !isRelaunchingToBackground else { return }
+        isRelaunchingToBackground = true
+
+        let bundleURL = Bundle.main.bundleURL
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = false
+        config.hides = true
+        config.arguments = ["--hidden"]
+
+        Log.app.info("Relaunching clean background instance to reclaim SwiftUI/Metal framework memory")
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: config) { [weak self] runningApp, error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if runningApp != nil {
+                    NSApplication.shared.terminate(nil)
+                    return
+                }
+                Log.app.warning("openApplication clean relaunch failed: \(error?.localizedDescription ?? "unknown", privacy: .public)")
+                if spawnCleanBackgroundFallback() {
+                    NSApplication.shared.terminate(nil)
+                    return
+                }
+                isRelaunchingToBackground = false
+                setpriority(PRIO_PROCESS, 0, PRIO_DARWIN_BG)
+                trimMemoryFootprint()
+            }
+        }
+    }
+
+    private func spawnCleanBackgroundFallback() -> Bool {
+        guard let execURL = Bundle.main.executableURL else { return false }
+        let proc = Process()
+        proc.executableURL = execURL
+        proc.arguments = ["--hidden"]
+        proc.environment = ProcessInfo.processInfo.environment.filter { key, _ in
+            !key.hasPrefix("DYLD_")
+                && !key.hasPrefix("__XCODE_")
+                && !key.hasPrefix("IDE_")
+                && key != "OS_ACTIVITY_DT_MODE"
+                && key != "SQLITE_ENABLE_THREAD_ASSERTIONS"
+                && key != "NSUnbufferedIO"
+        }
+        do {
+            try proc.run()
+            return true
+        } catch {
+            Log.app.error("Fallback clean background spawn failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    private func currentPhysicalFootprintBytes() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? info.phys_footprint : 0
     }
 }

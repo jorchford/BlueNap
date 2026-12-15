@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.6.0] - 2026-12-16
+
+### Added
+- **macOS Scheduled Tasks Center (`pmset` + `LaunchAgents` + `Crontab`)**:
+  - Added a dedicated **Schedule (定时)** preferences tab and status bar shortcut (`Scheduled Tasks…`) to manage hidden macOS scheduled tasks in one place.
+  - **Power Schedules (`pmset`)**: In-memory reading via `IOPMCopyScheduledPowerEvents()` and `com.apple.AutoWake.plist` for repeating startup/wake/sleep/shutdown/restart rules and one-time hardware/system auto-wake alarms, with human-friendly descriptions for hidden `com.apple.alarm.user-invisible-*` wakes.
+  - **Timed `LaunchAgents` / `LaunchDaemons`**: Surfaces `StartInterval` and `StartCalendarInterval` launchd timers with exact `.plist` and target binary locations, Reveal in Finder, and Copy Path.
+  - **User `Crontab` Management**: Lists user `crontab -l` and read-only `/etc/crontab` entries, supports pausing via safe `# [BlueNap-Disabled]` comments, adding new cron jobs directly from the UI, and locating referenced scripts in Finder.
+  - **Lossless Disable & Backup Trash**: Supports turning off, moving to an in-app Backup Trash, one-click restoration (auto-preserving opposite repeating `pmset` slots and rolling expired one-time schedules forward cleanly), and permanent deletion.
+- **Enhanced Startup Programs Manager (`启动项`)**:
+  - Added a dedicated **Startup (启动项)** tab and status bar shortcut (`Startup Programs…`) covering `~/Library/LaunchAgents`, `/Library/LaunchAgents`, `/Library/LaunchDaemons`, and app-embedded `/Applications/*.app/Contents/Library/{LoginItems,LaunchAgents,LaunchDaemons}`.
+  - **Dual Exact File Location Reveal**: Shows both configuration/bundle path (`Plist:` / `Bundle:`) and resolved executable/script path (`Target:`) with one-click Reveal in Finder and Copy Path, plus automatic detection and highlighting of broken/orphan leftovers whose target binary no longer exists.
+  - **Safe Backup Vault**: Disabling or deleting standalone plist startup items archives the original `.plist` bytes in BlueNap's local vault for one-click restoration to the exact original path; app-embedded login items toggle safely via `launchctl` without modifying signed `.app` bundles.
+
+### Fixed & Optimized
+- **Memory Optimization & Clean Background Relaunch (~9.3 MB Resident Footprint)**:
+  - Switched Schedule and Startup lists to `LazyVStack`, eliminated nested `.ultraThinMaterial` blur layers on list cards (reducing `CoreAnimation` footprint from 11 MB / 661 layers to 1.6 MB / 99 layers), replaced eager `NSWorkspace.shared.icon(forFile:)` bitmap loading with lightweight vector symbols, and switched runtime scanning from `launchctl print` (~500 KB) to `launchctl list` (~8 KB) inside `autoreleasepool`.
+  - Clicking **Exit to Background** (or triggering auto-hide) now seamlessly spawns a fresh headless `--hidden` daemon via `NSWorkspace.shared.openApplication` before terminating the GUI-warmed process, completely reclaiming SwiftUI / Metal / CoreSVG / CoreNLP framework memory (38 MB → **9.3 MB**).
+- **Localization & Swift 6 Strict Concurrency**:
+  - Wrapped all 17 bare string literals in `BluetoothPreferencesTab` and `Gateway:` in `WiFiProfileCardView` with `NSLocalizedString` so runtime language switching displays 100% localized text across Simplified Chinese, Traditional Chinese, English, and Japanese.
+  - Resolved all 17 Swift 6 `@MainActor` closure isolation warnings in `SchedulePreferencesTab` (0 compiler warnings, 0 `swiftlint --strict` violations across 51 files).
+
 ## [2.5.5] - 2026-12-09
 
 ### Fixed

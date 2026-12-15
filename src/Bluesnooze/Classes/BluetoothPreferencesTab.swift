@@ -23,11 +23,15 @@ struct BluetoothPreferencesTab: View {
                         .background(.ultraThinMaterial, in: Circle())
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Bluetooth Hardware")
+                        Text(NSLocalizedString("Bluetooth Hardware", comment: ""))
                             .font(.headline)
-                        Text(appState.isBluetoothHardwareOn ? "Powered On" : "Powered Off")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        Text(
+                            appState.isBluetoothHardwareOn
+                                ? NSLocalizedString("Powered On", comment: "")
+                                : NSLocalizedString("Powered Off", comment: "")
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     }
 
                     Spacer()
@@ -39,17 +43,17 @@ struct BluetoothPreferencesTab: View {
                             .font(.system(size: 13, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel("Refresh Bluetooth devices")
+                    .accessibilityLabel(NSLocalizedString("Refresh Bluetooth devices", comment: ""))
                 }
             }
 
             // Sleep Actions
             liquidCard {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("When Mac Goes to Sleep")
+                    Text(NSLocalizedString("When Mac Goes to Sleep", comment: ""))
                         .font(.headline)
 
-                    Toggle("Turn off Bluetooth completely", isOn: Binding(
+                    Toggle(NSLocalizedString("Turn off Bluetooth completely", comment: ""), isOn: Binding(
                         get: { preferences.disableBluetoothOnSleep },
                         set: { isEnabled in
                             preferences.disableBluetoothOnSleep = isEnabled
@@ -59,7 +63,7 @@ struct BluetoothPreferencesTab: View {
                         }
                     ))
 
-                    Toggle("Disconnect selected accessories only", isOn: Binding(
+                    Toggle(NSLocalizedString("Disconnect selected accessories only", comment: ""), isOn: Binding(
                         get: { preferences.disconnectDevicesOnSleep },
                         set: { isEnabled in
                             preferences.disconnectDevicesOnSleep = isEnabled
@@ -79,10 +83,10 @@ struct BluetoothPreferencesTab: View {
             // Wake Actions
             liquidCard {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("When Mac Wakes Up")
+                    Text(NSLocalizedString("When Mac Wakes Up", comment: ""))
                         .font(.headline)
 
-                    Picker("Action on unlock:", selection: $preferences.bluetoothWakeAction) {
+                    Picker(NSLocalizedString("Action on unlock:", comment: ""), selection: $preferences.bluetoothWakeAction) {
                         ForEach(WakeAction.allCases, id: \.self) { action in
                             Text(action.displayName).tag(action)
                         }
@@ -110,12 +114,12 @@ struct BluetoothPreferencesTab: View {
 
     private var pairedDevicesListView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Select Bluetooth devices to disconnect on sleep:")
+            Text(NSLocalizedString("Select Bluetooth devices to disconnect on sleep:", comment: ""))
                 .font(.subheadline.bold())
                 .foregroundStyle(.secondary)
 
             if appState.pairedDevices.isEmpty {
-                Text("No paired Bluetooth accessories detected.")
+                Text(NSLocalizedString("No paired Bluetooth accessories detected.", comment: ""))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
@@ -135,11 +139,16 @@ struct BluetoothPreferencesTab: View {
                 }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Allow disconnecting HID / input devices")
+                    Text(NSLocalizedString("Allow disconnecting HID / input devices", comment: ""))
                         .font(.caption.weight(.medium))
-                    Text("Show protected HID peripherals (remotes, keyboards, mice) so you can force-disconnect them on sleep.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    Text(
+                        NSLocalizedString(
+                            "Show protected HID peripherals (remotes, keyboards, mice) so you can force-disconnect them on sleep.",
+                            comment: ""
+                        )
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 }
             }
             .toggleStyle(.switch)
@@ -152,8 +161,14 @@ struct BluetoothPreferencesTab: View {
                     .foregroundStyle(preferences.allowDisconnectingInputDevices ? .orange : .blue)
                 Text(
                     preferences.allowDisconnectingInputDevices
-                        ? "HID override enabled: only explicitly selected input devices will disconnect on sleep."
-                        : "Mice, keyboards, and trackpads are automatically protected and will never be disconnected."
+                        ? NSLocalizedString(
+                            "HID override enabled: only explicitly selected input devices will disconnect on sleep.",
+                            comment: ""
+                        )
+                        : NSLocalizedString(
+                            "Mice, keyboards, and trackpads are automatically protected and will never be disconnected.",
+                            comment: ""
+                        )
                 )
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -202,7 +217,7 @@ struct BluetoothPreferencesTab: View {
                     Text(device.name)
                         .font(.body.weight(.medium))
                     if device.isConnected {
-                        Text("Connected")
+                        Text(NSLocalizedString("Connected", comment: ""))
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -210,7 +225,7 @@ struct BluetoothPreferencesTab: View {
                             .foregroundStyle(Color.green)
                     }
                     if device.isInputDevice {
-                        Text("HID")
+                        Text(NSLocalizedString("HID", comment: ""))
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -246,7 +261,7 @@ struct BluetoothPreferencesTab: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.yellow)
                 .font(.caption)
-            Text("Disconnecting mouse or keyboard may prevent waking via Bluetooth.")
+            Text(NSLocalizedString("Disconnecting mouse or keyboard may prevent waking via Bluetooth.", comment: ""))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

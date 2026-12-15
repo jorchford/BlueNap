@@ -40,11 +40,60 @@ enum BluesnoozeStatus: Equatable, Sendable {
     }
 }
 
+enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
+    case bluetooth = "Bluetooth"
+    case wifi = "Wi-Fi"
+    case schedule = "Schedule"
+    case startup = "Startup"
+    case general = "General"
+    case about = "About"
+
+    var id: String {
+        rawValue
+    }
+
+    var localizedTitle: String {
+        NSLocalizedString(rawValue, comment: "")
+    }
+
+    var iconName: String {
+        switch self {
+        case .bluetooth: "antenna.radiowaves.left.and.right"
+        case .wifi: "wifi"
+        case .schedule: "calendar.badge.clock"
+        case .startup: "bolt.circle"
+        case .general: "gearshape"
+        case .about: "info.circle"
+        }
+    }
+
+    static func fromLaunchArguments() -> SettingsTab {
+        let args = CommandLine.arguments
+        if args.contains("--tab-wifi") {
+            return .wifi
+        }
+        if args.contains("--tab-schedule") {
+            return .schedule
+        }
+        if args.contains("--tab-startup") {
+            return .startup
+        }
+        if args.contains("--tab-about") {
+            return .about
+        }
+        if args.contains("--tab-general") {
+            return .general
+        }
+        return .bluetooth
+    }
+}
+
 @Observable
 @MainActor
 final class AppState {
     static let shared = AppState()
 
+    var selectedTab: SettingsTab = .fromLaunchArguments()
     var status: BluesnoozeStatus = .active
     var isBluetoothHardwareOn: Bool = true
     var isWifiHardwareOn: Bool = true

@@ -11,48 +11,10 @@ struct PreferencesView: View {
     @Bindable var preferences: Preferences = .shared
     @Bindable var appState: AppState = .shared
 
-    @State private var selectedTab: SettingsTab = {
-        let args = CommandLine.arguments
-        if args.contains("--tab-wifi") {
-            return .wifi
-        }
-        if args.contains("--tab-about") {
-            return .about
-        }
-        if args.contains("--tab-general") {
-            return .general
-        }
-        return .bluetooth
-    }()
-
-    enum SettingsTab: String, CaseIterable, Identifiable {
-        case bluetooth = "Bluetooth"
-        case wifi = "Wi-Fi"
-        case general = "General"
-        case about = "About"
-
-        var id: String {
-            rawValue
-        }
-
-        var localizedTitle: String {
-            NSLocalizedString(rawValue, comment: "")
-        }
-
-        var iconName: String {
-            switch self {
-            case .bluetooth: "antenna.radiowaves.left.and.right"
-            case .wifi: "wifi"
-            case .general: "gearshape"
-            case .about: "info.circle"
-            }
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             // Header Tabs
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(SettingsTab.allCases) { tab in
                     tabButton(for: tab)
                 }
@@ -115,11 +77,15 @@ struct PreferencesView: View {
             // Content Area
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(spacing: 20) {
-                    switch selectedTab {
+                    switch appState.selectedTab {
                     case .bluetooth:
                         BluetoothPreferencesTab(preferences: preferences, appState: appState)
                     case .wifi:
                         WiFiPreferencesTab(preferences: preferences, appState: appState)
+                    case .schedule:
+                        SchedulePreferencesTab()
+                    case .startup:
+                        StartupPreferencesTab()
                     case .general:
                         GeneralPreferencesTab(preferences: preferences)
                     case .about:
@@ -129,7 +95,7 @@ struct PreferencesView: View {
                 .padding(20)
             }
         }
-        .frame(width: 640, height: 550)
+        .frame(width: 780, height: 580)
         .background(.regularMaterial)
         .id(preferences.appLanguage.rawValue)
         .environment(\.locale, preferences.appLanguage.locale ?? Locale.autoupdatingCurrent)
@@ -141,7 +107,7 @@ struct PreferencesView: View {
     private func tabButton(for tab: SettingsTab) -> some View {
         Button {
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) {
-                selectedTab = tab
+                appState.selectedTab = tab
             }
         } label: {
             HStack(spacing: 5) {
@@ -152,19 +118,19 @@ struct PreferencesView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 11)
+            .padding(.horizontal, 9)
             .padding(.vertical, 7)
             .background(
-                selectedTab == tab
+                appState.selectedTab == tab
                     ? AnyShapeStyle(.tint.opacity(0.18))
                     : AnyShapeStyle(.clear),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selectedTab == tab ? Color.accentColor.opacity(0.3) : .clear, lineWidth: 1)
+                    .strokeBorder(appState.selectedTab == tab ? Color.accentColor.opacity(0.3) : .clear, lineWidth: 1)
             )
-            .foregroundStyle(selectedTab == tab ? Color.primary : Color.secondary)
+            .foregroundStyle(appState.selectedTab == tab ? Color.primary : Color.secondary)
         }
         .buttonStyle(.plain)
     }

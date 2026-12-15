@@ -28,6 +28,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var wifiActionOnScreenUnlockRestore: NSMenuItem!
     var wifiActionOnScreenUnlockEnable: NSMenuItem!
     var wifiActionOnScreenUnlockNothing: NSMenuItem!
+    var scheduleMenuItem: NSMenuItem!
+    var startupMenuItem: NSMenuItem!
     var hideIconMenuItem: NSMenuItem!
 
     // MARK: - Properties
@@ -37,6 +39,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     var openSettingsOnLaunch = false
+    var isRelaunchingToBackground = false
     var statusItem: NSStatusItem?
     var autoHideTimer: Timer?
     var languageMenuItem: NSMenuItem?
@@ -167,6 +170,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 statusItem = nil
             }
             appState.pairedDevices.removeAll(keepingCapacity: false)
+            UserDefaults.standard.synchronize()
+
+            if shouldRelaunchCleanForBackgroundMode() {
+                relaunchCleanInBackground()
+                return
+            }
+
             setpriority(PRIO_PROCESS, 0, PRIO_DARWIN_BG)
             trimMemoryFootprint()
         }
