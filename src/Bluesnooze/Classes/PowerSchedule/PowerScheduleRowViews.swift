@@ -54,6 +54,10 @@ struct PowerScheduleRowCard: View {
                         badgeView(text: NSLocalizedString("System", comment: ""), color: .purple)
                     }
 
+                    if item.isHiddenUserInvisible {
+                        badgeView(text: NSLocalizedString("User-Invisible", comment: ""), color: .pink)
+                    }
+
                     statusBadge
                 }
 
@@ -125,11 +129,18 @@ struct PowerScheduleRowCard: View {
     @ViewBuilder
     private var sourceCaptionView: some View {
         let raw = item.scheduledBy.trimmingCharacters(in: .whitespacesAndNewlines)
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(item.friendlySourceTitle)
-                .font(.caption)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+
+            if let reason = item.wakeReasonExplanation {
+                Text(reason)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
 
             if !raw.isEmpty, raw != "pmset", raw != item.friendlySourceTitle {
                 Text(raw)

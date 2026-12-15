@@ -284,6 +284,21 @@ struct PowerScheduleItem: Identifiable, Codable, Equatable, Sendable {
         return .userOrApp
     }
 
+    /// Whether macOS marked this scheduled wake as hidden (`UserVisible = false` or `user-invisible`).
+    var isHiddenUserInvisible: Bool {
+        !isUserVisible || scheduledBy.localizedCaseInsensitiveContains("user-invisible")
+    }
+
+    /// Detailed human-readable reason explaining why this scheduled wake was registered.
+    var wakeReasonExplanation: String? {
+        guard !trigger.isRepeating else { return nil }
+        let owner = scheduledBy.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !owner.isEmpty, owner != "pmset", !owner.localizedCaseInsensitiveContains("bluenap") else {
+            return nil
+        }
+        return WakeReasonAnalyzer.explainIdentifier(owner).detail
+    }
+
     /// Human-readable source description for hidden macOS reverse-DNS identifiers.
     var friendlySourceTitle: String {
         if trigger.isRepeating {
@@ -296,25 +311,6 @@ struct PowerScheduleItem: Identifiable, Codable, Equatable, Sendable {
         if owner.localizedCaseInsensitiveContains("bluenap") {
             return NSLocalizedString("Created via BlueNap", comment: "")
         }
-        if owner.contains("backupd") || owner.localizedCaseInsensitiveContains("timemachine") {
-            return NSLocalizedString("Time Machine Auto-Backup Wake", comment: "")
-        }
-        if owner.contains("notes") || owner.contains("StatusKit") {
-            return NSLocalizedString("Apple Notes / StatusKit Sync Wake", comment: "")
-        }
-        if owner.contains("acmd.alarm") {
-            return NSLocalizedString("macOS ACMD Maintenance Alarm", comment: "")
-        }
-        if owner.contains("findmy") || owner.contains("searchparty") {
-            return NSLocalizedString("Find My Background Beacon Wake", comment: "")
-        }
-        if owner.contains("calaccessd") || owner.contains("Calendar") || owner.contains("remindd") {
-            return NSLocalizedString("Calendar / Reminders Alarm Wake", comment: "")
-        }
-        if owner.hasPrefix("com.apple.alarm.user-invisible-") {
-            let trimmed = owner.replacingOccurrences(of: "com.apple.alarm.user-invisible-", with: "")
-            return String(format: NSLocalizedString("macOS Hidden Alarm (%@)", comment: ""), trimmed)
-        }
-        return owner
+        return WakeReasonAnalyzer.explainIdentifier(owner).title
     }
 }

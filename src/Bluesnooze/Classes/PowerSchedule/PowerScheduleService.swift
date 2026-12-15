@@ -46,7 +46,7 @@ struct PowerScheduleActionOutcome: Sendable {
     var message: String
 }
 
-private struct PersistentScheduleStore: Codable, Sendable {
+struct PersistentScheduleStore: Codable, Sendable {
     var disabledItems: [PowerScheduleItem] = []
     var trashedItems: [PowerScheduleItem] = []
 }
@@ -370,7 +370,7 @@ actor PowerScheduleService {
         }
     }
 
-    private func loadStore() -> PersistentScheduleStore {
+    func loadStore() -> PersistentScheduleStore {
         guard let data = try? Data(contentsOf: storeURL),
               let decoded = try? JSONDecoder().decode(PersistentScheduleStore.self, from: data)
         else {
@@ -379,7 +379,7 @@ actor PowerScheduleService {
         return decoded
     }
 
-    private func saveStore(_ store: PersistentScheduleStore) throws {
+    func saveStore(_ store: PersistentScheduleStore) throws {
         let dir = storeURL.deletingLastPathComponent()
         if !FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

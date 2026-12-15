@@ -12,6 +12,7 @@ enum UnifiedScheduleTabFilter: String, CaseIterable, Identifiable {
     case power
     case launchd
     case crontab
+    case wakeReasons
 
     var id: String {
         rawValue
@@ -27,6 +28,8 @@ enum UnifiedScheduleTabFilter: String, CaseIterable, Identifiable {
             NSLocalizedString("LaunchAgents", comment: "")
         case .crontab:
             "Crontab"
+        case .wakeReasons:
+            NSLocalizedString("Wake Causes", comment: "")
         }
     }
 }
@@ -35,6 +38,10 @@ struct SchedulePreferencesTab: View {
     @State private var powerSnapshot: PowerScheduleSnapshot = .init()
     @State private var launchdSnapshot: StartupSnapshot = .init()
     @State private var cronSnapshot: CrontabSnapshot = .init()
+    @State private var guardStatus: WakeGuardStatus = .init()
+    @State private var cancelRepeatingWithGuard = false
+    @State private var wakeReasonReport: WakeReasonReport = .init()
+    @State private var isLoadingWakeReasons = false
     @State private var selectedFilter: UnifiedScheduleTabFilter = .all
     @State private var includeSystemWakes = false
     @State private var isBusy = false
@@ -78,6 +85,39 @@ struct SchedulePreferencesTab: View {
                 onDismissBanner: { statusBannerText = nil }
             )
 
+            WakeGuardControlCard(
+                status: guardStatus,
+                cancelRepeating: $cancelRepeatingWithGuard,
+                isBusy: isBusy,
+                onToggleGuard: { enable in
+                    runAction {
+                        let out = enable
+                            ? try await WakeGuardService.shared.enableGuard(cancelRepeating: cancelRepeatingWithGuard)
+                            : try await WakeGuardService.shared.disableGuard()
+                        guardStatus = out.status
+                        powerSnapshot = await PowerScheduleService.shared.loadSnapshot()
+                        return out.message
+                    }
+                },
+                onCancelAllNow: {
+                    runAction {
+                        let out = try await WakeGuardService.shared.cancelAllSchedulesNow(
+                            includeRepeating: cancelRepeatingWithGuard
+                        )
+                        guardStatus = out.status
+                        powerSnapshot = await PowerScheduleService.shared.loadSnapshot()
+                        return out.message
+                    }
+                },
+                onTogglePowerNapWomp: { enable in
+                    runAction {
+                        let out = try await WakeGuardService.shared.setPowerNapAndWomp(enabled: enable)
+                        guardStatus = out.status
+                        return out.message
+                    }
+                }
+            )
+
             schedulesListCard
             unifiedTrashCard
         }
@@ -118,95 +158,85 @@ struct SchedulePreferencesTab: View {
 
                 Spacer()
 
-                Toggle(isOn: $includeSystemWakes) {
-                    Text(NSLocalizedString("System Wakes", comment: ""))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if selectedFilter != .wakeReasons {
+                    Toggle(isOn: $includeSystemWakes) {
+                        Text(NSLocalizedString("System Wakes", comment: ""))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
                 }
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
             }
 
             Divider()
 
-            let showPower = selectedFilter == .all || selectedFilter == .power
-            let showLaunchd = selectedFilter == .all || selectedFilter == .launchd
-            let showCron = selectedFilter == .all || selectedFilter == .crontab
-            let hasAnyRow = (showPower && !visiblePowerItems.isEmpty)
-                || (showLaunchd && !visibleLaunchdItems.isEmpty)
-                || (showCron && !cronSnapshot.items.isEmpty)
-
-            if !hasAnyRow {
-                ScheduleEmptyPlaceholderView(
-                    systemWakeCount: includeSystemWakes ? 0 : powerSnapshot.systemWakeCount,
-                    onShowSystemWakes: {
-                        withAnimation(.snappy) { includeSystemWakes = true }
+            if selectedFilter == .wakeReasons {
+                WakeReasonListSection(
+                    report: wakeReasonReport,
+                    isLoading: isLoadingWakeReasons,
+                    isBusy: isBusy,
+                    onRefresh: { reloadWakeReasons() },
+                    onClearInterceptedLog: {
+                        runAction {
+                            guardStatus = try await WakeGuardService.shared.clearInterceptedLog()
+                            reloadWakeReasons()
+                            return NSLocalizedString("Cleared intercepted wake logs.", comment: "")
+                        }
                     }
                 )
             } else {
-                LazyVStack(spacing: 10) {
-                    if showPower {
-                        ForEach(visiblePowerItems) { item in
-                            PowerScheduleRowCard(
-                                item: item,
-                                isBusy: isBusy,
-                                onToggleEnable: { togglePowerItem(item) },
-                                onDeleteToTrash: {
-                                    runAction {
-                                        let out = try await PowerScheduleService.shared.moveToTrash(item)
-                                        powerSnapshot = out.snapshot
-                                        return out.message
-                                    }
-                                }
-                            )
+                ScheduleRowsListView(
+                    selectedFilter: selectedFilter,
+                    powerItems: visiblePowerItems,
+                    launchdItems: visibleLaunchdItems,
+                    cronItems: cronSnapshot.items,
+                    hiddenSystemWakeCount: includeSystemWakes ? 0 : powerSnapshot.systemWakeCount,
+                    isBusy: isBusy,
+                    onShowSystemWakes: { withAnimation(.snappy) { includeSystemWakes = true } },
+                    onTogglePower: { togglePowerItem($0) },
+                    onTrashPower: { item in
+                        runAction {
+                            let out = try await PowerScheduleService.shared.moveToTrash(item)
+                            powerSnapshot = out.snapshot
+                            return out.message
+                        }
+                    },
+                    onToggleLaunchd: { toggleLaunchdItem($0) },
+                    onTrashLaunchd: { item in
+                        runAction {
+                            let out = try await StartupManagerService.shared.moveToTrash(item, onlyTimed: true)
+                            launchdSnapshot = out.snapshot
+                            return out.message
+                        }
+                    },
+                    onToggleCron: { item in
+                        runAction {
+                            let out = try await CrontabScheduleService.shared.setEnabled(!item.isEnabled, for: item)
+                            cronSnapshot = out.snapshot
+                            return out.message
+                        }
+                    },
+                    onTrashCron: { item in
+                        runAction {
+                            let out = try await CrontabScheduleService.shared.moveToTrash(item)
+                            cronSnapshot = out.snapshot
+                            return out.message
                         }
                     }
-
-                    if showLaunchd {
-                        ForEach(visibleLaunchdItems) { item in
-                            LaunchdTimedRowCard(
-                                item: item,
-                                isBusy: isBusy,
-                                onToggleEnable: { toggleLaunchdItem(item) },
-                                onDeleteToTrash: {
-                                    runAction {
-                                        let out = try await StartupManagerService.shared.moveToTrash(item, onlyTimed: true)
-                                        launchdSnapshot = out.snapshot
-                                        return out.message
-                                    }
-                                }
-                            )
-                        }
-                    }
-
-                    if showCron {
-                        ForEach(cronSnapshot.items) { item in
-                            CrontabScheduleRowCard(
-                                item: item,
-                                isBusy: isBusy,
-                                onToggleEnable: {
-                                    runAction {
-                                        let out = try await CrontabScheduleService.shared.setEnabled(!item.isEnabled, for: item)
-                                        cronSnapshot = out.snapshot
-                                        return out.message
-                                    }
-                                },
-                                onDeleteToTrash: {
-                                    runAction {
-                                        let out = try await CrontabScheduleService.shared.moveToTrash(item)
-                                        cronSnapshot = out.snapshot
-                                        return out.message
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
+                )
+            }
+        }
+        .onChange(of: selectedFilter) { _, next in
+            if next == .wakeReasons, wakeReasonReport.events.isEmpty {
+                reloadWakeReasons()
             }
         }
     }
+}
 
-    private var unifiedTrashCard: some View {
+private extension SchedulePreferencesTab {
+    var unifiedTrashCard: some View {
         UnifiedScheduleTrashCard(
             powerTrash: powerSnapshot.trashedItems,
             launchdTrash: launchdSnapshot.trashedItems,
@@ -265,7 +295,7 @@ struct SchedulePreferencesTab: View {
         )
     }
 
-    private func filterCount(for filter: UnifiedScheduleTabFilter) -> Int {
+    func filterCount(for filter: UnifiedScheduleTabFilter) -> Int {
         switch filter {
         case .all:
             visiblePowerItems.count + visibleLaunchdItems.count + cronSnapshot.items.count
@@ -275,10 +305,12 @@ struct SchedulePreferencesTab: View {
             visibleLaunchdItems.count
         case .crontab:
             cronSnapshot.items.count
+        case .wakeReasons:
+            wakeReasonReport.events.count
         }
     }
 
-    private func filterPill(for filter: UnifiedScheduleTabFilter) -> some View {
+    func filterPill(for filter: UnifiedScheduleTabFilter) -> some View {
         let isSelected = selectedFilter == filter
         return Button {
             withAnimation(.snappy(duration: 0.25)) { selectedFilter = filter }
@@ -307,16 +339,32 @@ struct SchedulePreferencesTab: View {
         .buttonStyle(.plain)
     }
 
-    private func reloadAll() {
+    func reloadAll() {
         Task {
             async let powerLoad = PowerScheduleService.shared.loadSnapshot()
             async let launchdLoad = StartupManagerService.shared.loadSnapshot(onlyTimed: true)
             async let cronLoad = CrontabScheduleService.shared.loadSnapshot()
-            (powerSnapshot, launchdSnapshot, cronSnapshot) = await (powerLoad, launchdLoad, cronLoad)
+            async let guardLoad = WakeGuardService.shared.loadStatus()
+            (powerSnapshot, launchdSnapshot, cronSnapshot, guardStatus) = await (powerLoad, launchdLoad, cronLoad, guardLoad)
+            cancelRepeatingWithGuard = guardStatus.cancelRepeating
+            if selectedFilter == .wakeReasons {
+                reloadWakeReasons()
+            }
         }
     }
 
-    private func togglePowerItem(_ item: PowerScheduleItem) {
+    func reloadWakeReasons() {
+        isLoadingWakeReasons = true
+        Task.detached(priority: .userInitiated) {
+            let report = WakeReasonAnalyzer.loadWakeReasonReport()
+            await MainActor.run {
+                wakeReasonReport = report
+                isLoadingWakeReasons = false
+            }
+        }
+    }
+
+    func togglePowerItem(_ item: PowerScheduleItem) {
         runAction {
             let out = item.state == .active
                 ? try await PowerScheduleService.shared.disable(item)
@@ -326,7 +374,7 @@ struct SchedulePreferencesTab: View {
         }
     }
 
-    private func toggleLaunchdItem(_ item: StartupProgramItem) {
+    func toggleLaunchdItem(_ item: StartupProgramItem) {
         runAction {
             let out = item.isEnabled
                 ? try await StartupManagerService.shared.disable(item, onlyTimed: true)
@@ -336,7 +384,7 @@ struct SchedulePreferencesTab: View {
         }
     }
 
-    private func runAction(_ operation: @escaping @MainActor () async throws -> String) {
+    func runAction(_ operation: @escaping @MainActor () async throws -> String) {
         isBusy = true
         Task {
             defer { isBusy = false }

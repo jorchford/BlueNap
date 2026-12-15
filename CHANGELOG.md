@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.6.1] - 2026-12-16
+
+### Added
+- **Auto-Block All Scheduled Wakes Guard (`com.needai.bluenap.wakeguard`)**:
+  - Added an **Auto-Block All Scheduled Wakes** switch in the **Schedule** tab backed by a native root `LaunchDaemon` (`WatchPaths` on `/Library/Preferences/SystemConfiguration/com.apple.AutoWake.plist` + 30-minute fallback sweep, no `/etc/sudoers` modifications) that automatically logs and cancels re-registered hidden macOS wake alarms (`pmset schedule cancelall`), with an optional setting to also cancel repeating rules (`pmset repeat cancel`).
+  - Added a one-click **Clear All Now** action (backing up active schedules into BlueNap's Backup Trash before clearing) and live **Power Nap & Wake for Network (`womp`)** status badges with one-click disable/restore controls.
+- **Scheduled Wake & Startup Causes Analyzer (`唤醒原因`)**:
+  - Added an on-demand **Wake Causes** panel inside the **Schedule** tab that parses `pmset -g log` inside `autoreleasepool` and correlates `DarkWake` / `FullWake` events with preceding `Wake Requests` (`*process=... info="..."`) to surface Top Wake Culprits, per-event timestamps, battery/duration metadata, and auto-blocked guard history (`/Library/Logs/BlueNapWakeGuard.log`).
+  - Expanded built-in plain-language explanations for hidden `user-invisible` macOS alarms (`osanalytics.hardhighengagementtimer`, `calaccessd.travelEngine`, `MobileAccessoryUpdater`, `CSPNEvaluation`, `StatusKit`, `mDNSResponder`, `acmd`, etc.) and added a prominent **User-Invisible** badge on hidden schedule rows.
+
 ## [2.6.0] - 2026-12-16
 
 ### Added

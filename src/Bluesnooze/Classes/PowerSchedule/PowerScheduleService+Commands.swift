@@ -8,6 +8,20 @@
 import Foundation
 
 extension PowerScheduleService {
+    func recordExternallyClearedToTrash(_ items: [PowerScheduleItem]) throws -> PowerScheduleSnapshot {
+        var store = loadStore()
+        let now = Date()
+        for item in items.reversed() {
+            var trashedCopy = item
+            trashedCopy.state = .trashed
+            trashedCopy.updatedAt = now
+            trashedCopy.id = "trash:\(UUID().uuidString)"
+            store.trashedItems.insert(trashedCopy, at: 0)
+        }
+        try saveStore(store)
+        return loadSnapshot()
+    }
+
     static func parseOneTimeDictionary(_ dict: [String: Any], fallbackTypeKey: String? = nil) -> PowerScheduleItem? {
         let rawType = (dict["eventtype"] as? String) ?? fallbackTypeKey ?? ""
         guard let eventType = PowerEventType(ioKitKey: rawType),

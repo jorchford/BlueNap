@@ -257,3 +257,68 @@ struct ScheduleEmptyPlaceholderView: View {
         .padding(.vertical, 4)
     }
 }
+
+struct ScheduleRowsListView: View {
+    let selectedFilter: UnifiedScheduleTabFilter
+    let powerItems: [PowerScheduleItem]
+    let launchdItems: [StartupProgramItem]
+    let cronItems: [CrontabScheduleItem]
+    let hiddenSystemWakeCount: Int
+    let isBusy: Bool
+    let onShowSystemWakes: () -> Void
+    let onTogglePower: (PowerScheduleItem) -> Void
+    let onTrashPower: (PowerScheduleItem) -> Void
+    let onToggleLaunchd: (StartupProgramItem) -> Void
+    let onTrashLaunchd: (StartupProgramItem) -> Void
+    let onToggleCron: (CrontabScheduleItem) -> Void
+    let onTrashCron: (CrontabScheduleItem) -> Void
+
+    var body: some View {
+        let showPower = selectedFilter == .all || selectedFilter == .power
+        let showLaunchd = selectedFilter == .all || selectedFilter == .launchd
+        let showCron = selectedFilter == .all || selectedFilter == .crontab
+        let hasAnyRow = (showPower && !powerItems.isEmpty)
+            || (showLaunchd && !launchdItems.isEmpty)
+            || (showCron && !cronItems.isEmpty)
+
+        if !hasAnyRow {
+            ScheduleEmptyPlaceholderView(
+                systemWakeCount: hiddenSystemWakeCount,
+                onShowSystemWakes: onShowSystemWakes
+            )
+        } else {
+            LazyVStack(spacing: 10) {
+                if showPower {
+                    ForEach(powerItems) { item in
+                        PowerScheduleRowCard(
+                            item: item,
+                            isBusy: isBusy,
+                            onToggleEnable: { onTogglePower(item) },
+                            onDeleteToTrash: { onTrashPower(item) }
+                        )
+                    }
+                }
+                if showLaunchd {
+                    ForEach(launchdItems) { item in
+                        LaunchdTimedRowCard(
+                            item: item,
+                            isBusy: isBusy,
+                            onToggleEnable: { onToggleLaunchd(item) },
+                            onDeleteToTrash: { onTrashLaunchd(item) }
+                        )
+                    }
+                }
+                if showCron {
+                    ForEach(cronItems) { item in
+                        CrontabScheduleRowCard(
+                            item: item,
+                            isBusy: isBusy,
+                            onToggleEnable: { onToggleCron(item) },
+                            onDeleteToTrash: { onTrashCron(item) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
